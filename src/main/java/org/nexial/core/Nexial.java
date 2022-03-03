@@ -24,7 +24,6 @@ import org.apache.commons.cli.ParseException;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.io.FileUtils;
-import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -961,12 +960,10 @@ public class Nexial {
         }
 
         List<File> generatedJsons = null;
-        if (isGenerateExecReport()) {
-            try {
-                generatedJsons = reporter.generateJson(summary);
-            } catch (IOException e) {
-                ConsoleUtils.error(runId, RB.Tools.text("execution.report.fail", e.getMessage()), e);
-            }
+        try {
+            generatedJsons = reporter.generateJson(summary);
+        } catch (IOException e) {
+            ConsoleUtils.error(runId, RB.Tools.text("execution.report.fail", e.getMessage()), e);
         }
 
         if (outputToCloud) {

@@ -1,40 +1,23 @@
-/*
- * Copyright 2012-2021 the original author or authors.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- * 	http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- *
- */
-
 package org.nexial.core.tms.spi;
 
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.poi.xssf.usermodel.XSSFCell;
 import org.jetbrains.annotations.NotNull;
 import org.nexial.commons.utils.TextUtils;
+import org.nexial.core.ExecutionInputPrep;
+import org.nexial.core.NexialConst.RB;
 import org.nexial.core.excel.Excel;
 import org.nexial.core.excel.Excel.Worksheet;
 import org.nexial.core.excel.ExcelAddress;
 import org.nexial.core.excel.ExcelArea;
 import org.nexial.core.model.TestProject;
-import org.nexial.core.model.TestScenario;
 import org.nexial.core.tms.model.TmsCustomStep;
 import org.nexial.core.tms.model.TmsTestCase;
 import org.nexial.core.tms.model.TmsTestStep;
 import org.nexial.core.utils.InputFileUtils;
-
-import java.io.File;
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.nexial.core.excel.ExcelConfig.*;
 
@@ -61,10 +44,12 @@ public class ReadScript {
                 if (StringUtils.startsWith(testCase.getName().toLowerCase(), "(nat)")) { continue; }
                 List<TmsTestStep> activities = parseScenario(testCase, worksheet);
                 testCase.setTestSteps(activities);
+                testCase.setCache();
                 testCases.add(testCase);
             }
         } catch (Exception e) {
             System.err.println("Error occurred while parsing the excel file: " + filepath + " : " + e.getMessage());
+            e.getStackTrace();
             System.exit(-1);
         }
         return testCases;
@@ -78,8 +63,8 @@ public class ReadScript {
      */
     @NotNull
     protected static Excel getScript(String testScriptPath) {
-        File docLocation = new File(testScriptPath);
-        if (!docLocation.exists()) {
+        File testScriptFile = new File(testScriptPath);
+        if (!testScriptFile.exists()) {
             System.err.println("The path specified does not exist");
             System.exit(-1);
         }
@@ -89,8 +74,6 @@ public class ReadScript {
             System.err.println("Invalid test script - " + testScriptPath);
             System.exit(-1);
         }
-
-        File testScriptFile = new File(testScriptPath);
 
         TestProject project = TestProject.newInstance(testScriptFile);
         if (!project.isStandardStructure()) {
@@ -125,24 +108,39 @@ public class ReadScript {
             List<XSSFCell> row = area.getWholeArea().get(i);
 
             XSSFCell cellActivity = row.get(COL_IDX_TESTCASE);
+            String errorPrefix = scenarioRef + "[" + cellActivity.getReference() + "]: ";
             String activity = Excel.getCellValue(cellActivity);
 
-            try {
-                TestScenario.validateActivity(activity,
-                                              testCases,
-                                              scenarioRef + "[" + cellActivity.getReference() + "]:");
-            } catch (RuntimeException e) {
-                System.err.println(e.getMessage());
+            // detect space only activity name
+            if (StringUtils.isNotEmpty(activity) && StringUtils.isAllBlank(activity)) {
+                System.err.println(errorPrefix + "Found invalid, space-only activity name");
                 System.exit(-1);
             }
 
-            if (StringUtils.isNotBlank(activity)) {
+            // detect leading/trailing non-printable characters
+            if (!StringUtils.equals(activity, StringUtils.trim(activity))) {
+                System.err.printf(errorPrefix + RB.Fatal.text("problematicName") + "%n", "activity", activity);
+                System.exit(-1);
+            }
+
+            boolean hasActivity = StringUtils.isNotBlank(activity);
+            if (currentActivity == null && !hasActivity) {
+                // first row must define test case (hence at least 1 test case is required)
+                System.err.println(errorPrefix + "Invalid format; First row must contain valid activity name");
+                System.exit(-1);
+            }
+            if (hasActivity) {
+                if (testCases.contains(activity)) {
+                    // found duplicate activity name!
+                    System.err.println(errorPrefix + "Found duplicate activity name '" + activity + "'");
+                    System.exit(-1);
+                }
                 testCases.add(activity);
-                currentActivity = new TmsTestStep(scenario);
-                currentActivity.setName(TextUtils.toOneLine(activity, true));
+                currentActivity = new TmsTestStep(scenario, TextUtils.toOneLine(activity, true));
                 testSteps.add(currentActivity);
             }
-            TmsCustomStep testStep = new TmsCustomStep(worksheet, row, currentActivity);
+            if(ExecutionInputPrep.isTestStepDisabled(row)) { continue; }
+            TmsCustomStep testStep = new TmsCustomStep(row, currentActivity);
             currentActivity.addTmsCustomTestStep(testStep);
         }
 

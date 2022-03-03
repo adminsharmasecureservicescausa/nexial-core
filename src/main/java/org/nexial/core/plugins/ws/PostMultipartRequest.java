@@ -101,7 +101,9 @@ public class PostMultipartRequest extends PostRequest {
 
         // split payload into parts; parts are separated by newline
         Map<String, String> params = TextUtils.toMap(payload, "\n", "=");
-        ContentType contentType = resolveContentTypeAndCharset(getHeaders().get(WS_CONTENT_TYPE), DEFAULT_BINARY);
+        Object header = getHeaders().get(WS_CONTENT_TYPE);
+        ContentType contentType =  StringUtils.equals((String) header, WS_IGMORE_CONTENT_TYPE) ? null :
+                resolveContentTypeAndCharset(header, DEFAULT_BINARY);
         boolean rawContent = context != null &&
                              context.getBooleanData(WS_REQ_FILE_AS_RAW, getDefaultBool(WS_REQ_FILE_AS_RAW));
 
@@ -110,9 +112,13 @@ public class PostMultipartRequest extends PostRequest {
                 String filePath = params.remove(name);
                 if (FileUtil.isFileReadable(filePath)) {
                     if (verbose) { ConsoleUtils.log(logId, "adding %s as %s file", filePath, contentType); }
-                    String content = OutputFileUtils.resolveContent(filePath, context, false, !rawContent);
-                    byte[] contentByte = StringUtils.isNotEmpty(content) ? content.getBytes(UTF_8) : new byte[0];
-                    multipartBuilder.addBinaryBody(name, contentByte, contentType, new File(filePath).getName());
+                    if(contentType == null) {
+                        multipartBuilder.addBinaryBody(name, new File(filePath));
+                    } else {
+                        String content = OutputFileUtils.resolveContent(filePath, context, false, !rawContent);
+                        byte[] contentByte = StringUtils.isNotEmpty(content) ? content.getBytes(UTF_8) : new byte[0];
+                        multipartBuilder.addBinaryBody(name, contentByte, contentType, new File(filePath).getName());
+                    }
                 } else {
                     ConsoleUtils.error(logId,
                                        "Unable to resolve [%s=%s] as a multipart file; %s might not be a valid path",

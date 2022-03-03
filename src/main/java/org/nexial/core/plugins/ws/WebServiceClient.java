@@ -57,7 +57,10 @@ import org.nexial.core.utils.ConsoleUtils;
 import org.nexial.core.utils.OutputFileUtils;
 import org.nexial.core.variable.Syspath;
 
-import java.io.*;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.MalformedURLException;
 import java.net.SocketException;
@@ -135,9 +138,21 @@ public class WebServiceClient {
     }
 
     @NotNull
+    public WebServiceClient removeHeader(String name) {
+        priorityHeaders.remove(name);
+        return this;
+    }
+
+    @NotNull
     public WebServiceClient withBasicAuth(String username, String password) {
         priorityConfigs.put(WS_BASIC_USER, username);
         priorityConfigs.put(WS_BASIC_PWD, password);
+        return this;
+    }
+
+    @NotNull
+    public WebServiceClient withBasicAuth(String authorization) {
+        priorityHeaders.put("Authorization", "Basic " + authorization);
         return this;
     }
 
@@ -282,7 +297,7 @@ public class WebServiceClient {
         PostMultipartRequest request = new PostMultipartRequest(resolveContextForRequest());
         request.setUrl(url);
         if (MapUtils.isNotEmpty(priorityHeaders)) { priorityHeaders.forEach(request::addHeaderIfNotSpecified); }
-        request.setPayload(payload, StringUtils.split(fileParams, context.getTextDelim()));
+        request.setPayload(payload, StringUtils.split(fileParams, context == null ? "," : context.getTextDelim()));
         return request;
     }
 
@@ -870,6 +885,7 @@ public class WebServiceClient {
 
         InputStream responseBody = responseEntity.getContent();
         if (responseBody == null) { return null; }
+        if(responseBody.available() <= 0 && !responseEntity.isChunked()) { return null; }
         return IOUtils.toByteArray(responseBody);
     }
 

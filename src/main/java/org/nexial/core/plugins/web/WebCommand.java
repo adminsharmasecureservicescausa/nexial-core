@@ -2144,6 +2144,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
 
     protected StepResult postScreenshot(File target, String locator) throws IOException {
         String captured = locator == null ? "FullPage" : "'" + locator + "'";
+        context.getCurrentTestStep().addNestedScreenCapture(target.getAbsolutePath(), "");
         if (context.isOutputToCloud()) {
             String cloudUrl = context.getOtc().importMedia(target, true);
             context.setData(OPT_LAST_OUTPUT_LINK, cloudUrl);

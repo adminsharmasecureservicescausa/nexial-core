@@ -17,22 +17,26 @@
 
 package org.nexial.core.model;
 
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.BooleanUtils;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.builder.ToStringBuilder;
 import org.nexial.core.excel.Excel.Worksheet;
 import org.nexial.core.logs.ExecutionLogger;
 import org.nexial.core.logs.TrackTimeLogs;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import static org.nexial.core.CommandConst.*;
+import static org.nexial.core.NexialConst.*;
 import static org.nexial.core.NexialConst.Data.END_SCRIPT_IMMEDIATE;
 import static org.nexial.core.NexialConst.LogMessage.ENDING_ACTIVITY;
 import static org.nexial.core.NexialConst.LogMessage.EXECUTING_ACTIVITY;
-import static org.nexial.core.NexialConst.*;
 import static org.nexial.core.excel.ExcelStyleHelper.formatRepeatUntilDescription;
 import static org.nexial.core.excel.ExcelStyleHelper.formatSectionDescription;
 import static org.nexial.core.model.ExecutionSummary.ExecutionLevel.ACTIVITY;
@@ -191,10 +195,26 @@ public class TestCase {
         executionSummary.setEndTime(System.currentTimeMillis());
         executionSummary.setFailedFast(context.isFailFast());
         executionSummary.aggregatedNestedExecutions(context);
-
+        // gatherTestCaseData();
+        // System.out.println(executionSummary.getNestedExecutions());
         logger.log(this, ENDING_ACTIVITY);
 
         return allPassed;
+    }
+
+    private void gatherTestCaseData() {
+        StringBuilder builder = new StringBuilder();
+        builder.append("- Activity     : ").append(executionSummary.getName()).append("\n");
+        builder.append("- Duration     : ").append(executionSummary.getElapsedTime()).append("\n");
+        builder.append("- Total Passed : ").append(executionSummary.getPassCount()).append("/")
+               .append(executionSummary.getTotalSteps()).append("\n");
+        File newFile = new File(System.getProperty(OPT_OUT_DIR) + "/script/iteration/scenario/activity/" +
+                                RandomStringUtils.randomAlphabetic(6) + ".txt");
+        try {
+            FileUtils.writeStringToFile(newFile, builder.toString(), DEF_FILE_ENCODING);
+        } catch (IOException e) {
+            System.out.println(e.getMessage());
+        }
     }
 
     public void close() {

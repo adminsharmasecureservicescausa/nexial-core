@@ -18,12 +18,15 @@
 package org.nexial.core.tms.model;
 
 import java.util.List;
+
 import org.apache.commons.io.FilenameUtils;
 import org.apache.poi.ss.usermodel.HorizontalAlignment;
 import org.apache.poi.ss.usermodel.VerticalAlignment;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
+import org.nexial.core.excel.Excel;
 import org.nexial.core.excel.Excel.Worksheet;
 
+import static org.nexial.core.excel.ExcelConfig.ADDR_SCENARIO_DESCRIPTION;
 import static org.nexial.core.excel.ExcelConfig.ADDR_TEST_ID;
 
 /**
@@ -35,37 +38,46 @@ public class TmsTestCase {
     private String tmsIdRef;
     private String testCaseName;
     private final String scriptName;
-    private String row; // only to be used in case of plan import
+    private final String description;
+    private int row = -1; // only to be used in case of plan import
     private List<TmsTestStep> testSteps;
-
-    public String getTestCaseName() {
-        return testCaseName;
-    }
-
-    public void setTestCaseName(String testCaseName) {
-        this.testCaseName = testCaseName;
-    }
+    private String cache;
 
     public TmsTestCase(Worksheet worksheet) {
         this.worksheet = worksheet;
-        name           = worksheet.getName();
+        name = worksheet.getName();
+        testCaseName = worksheet.getName();
+        description = Excel.getCellValue(worksheet.cell(ADDR_SCENARIO_DESCRIPTION));
         scriptName = FilenameUtils.removeExtension(worksheet.getFile().getName());
-        tmsIdRef   = worksheet.cell(ADDR_TEST_ID).getStringCellValue();
+        tmsIdRef = Excel.getCellValue(worksheet.cell(ADDR_TEST_ID));
     }
 
-    public Worksheet getWorksheet()                    { return worksheet; }
+    public String getTestCaseName() { return testCaseName; }
 
-    public String getName()                            { return name; }
+    public void setCache() { this.cache = TmsMD5Cache.INSTANCE.generateMD5(this); }
 
-    public String getTmsIdRef()              { return tmsIdRef; }
+    public String getCache() {  return cache; }
+
+    public void setPlanTestCaseName(int row) {
+        this.row = row;
+        this.testCaseName = scriptName + "/" + name + "/" + row;
+    }
+
+    public Worksheet getWorksheet() { return worksheet; }
+
+    public String getName() { return name; }
+
+    public String getDescription() { return description; }
+
+    public String getTmsIdRef() { return tmsIdRef; }
 
     public void setTmsIdRef(String tmsIdRef) { this.tmsIdRef = tmsIdRef; }
 
-    public String getScriptName()                      { return scriptName; }
+    public String getScriptName() { return scriptName; }
 
-    public String getRow()                             { return row; }
+    public int getRow() { return row; }
 
-    public void setRow(String row)                     { this.row = row; }
+    public void setRow(int row) { this.row = row; }
 
     public List<TmsTestStep> getTestSteps() {
         return testSteps;

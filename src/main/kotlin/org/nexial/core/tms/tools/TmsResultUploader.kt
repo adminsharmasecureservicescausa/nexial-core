@@ -1,0 +1,113 @@
+/*
+ * Copyright 2012-2021 the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * 	http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+package org.nexial.core.tms.tools
+
+import com.google.gson.Gson
+import org.apache.commons.cli.CommandLine
+import org.apache.commons.cli.DefaultParser
+import org.apache.commons.cli.Options
+import org.apache.commons.cli.ParseException
+import org.apache.commons.io.FileUtils
+import org.apache.commons.lang3.StringUtils
+import org.nexial.commons.utils.FileUtil
+import org.nexial.commons.utils.RegexUtils
+import org.nexial.core.NexialConst.*
+import org.nexial.core.model.ExecutionSummary
+import org.nexial.core.tms.TmsConst.*
+import org.nexial.core.tms.spi.TmsProcessor
+import java.io.File
+import java.io.File.separator
+import java.io.FileFilter
+import kotlin.system.exitProcess
+
+/**
+ * Upload the Nexial Test result provided output as the argument, if the file has not been imported before
+ * creates a new Test Suite, otherwise updates the existing one
+ */
+object TmsResultUploader {
+    @Throws(ParseException::class)
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val cmd = DefaultParser().parse(initCmdOptions(), args)
+        if (cmd.hasOption(OUTPUT)) {
+            val output = cmd.getOptionValue(OUTPUT)
+            importResultsToTms(output)
+        } else if(cmd.hasOption(LATEST_FROM)){
+            uploadLatestResult(cmd)
+        } else {
+            System.err.println("The unsupported options for batch file.")
+            exitProcess(-1)
+        }
+    }
+
+    private fun importResultsToTms(output: String) {
+        if(!FileUtils.isDirectory(File(output))){
+            println("$output is not a output directory")
+            exitProcess(-1)
+        }
+
+        System.setProperty(OPT_OUT_DIR, output)
+        val executionSummary = "$output/$EXECUTION_SUMMARY"
+        if(!FileUtil.isFileReadable(File(executionSummary))) {
+            println("File '$executionSummary' doesn't exist or is not readable.")
+            exitProcess(-1)
+        }
+
+        val summary = Gson().fromJson(FileUtils.readFileToString(File(executionSummary), DEF_CHARSET),
+                                      ExecutionSummary::class.java)
+        TmsProcessor().importResultsToTms(summary)
+    }
+
+    private fun uploadLatestResult(cmd: CommandLine) {
+        val project = cmd.getOptionValue(LATEST_FROM)
+
+        if(System.getenv("NEXIAL_OUTPUT") != null) {
+            println("Upload is NOT supported if 'NEXIAL_OUTPUT' is set up")
+            exitProcess(-1)
+        }
+
+        val nexialOutput = StringUtils.appendIfMissing(project, separator) + OUTPUT
+        if(!FileUtils.isDirectory(File(nexialOutput))) {
+            println("Nexial output '$nexialOutput' is not a directory")
+            exitProcess(-1)
+        }
+
+        val directories = File(nexialOutput).listFiles(FileFilter { it.isDirectory &&
+                                                                    RegexUtils.match(it.name, REGEX_PATTERN) })
+
+        if(directories == null || directories.isEmpty()) {
+            println("There is no output folder available to upload")
+            exitProcess(-1)
+        }
+
+        val outputFolder = directories.sortedDescending()[0]
+        importResultsToTms(outputFolder.absolutePath)
+    }
+
+    /**
+     * Command line options
+     */
+    private fun initCmdOptions(): Options {
+        val cmdOptions = Options()
+        cmdOptions.addOption(LATEST_FROM, true,
+                             "[REQUIRED] if -$OUTPUT is missing] The fully qualified path of the project.")
+
+        cmdOptions.addOption(OUTPUT, true,
+                             "[REQUIRED] if -$LATEST_FROM is missing] The fully qualified path of the test output.")
+        return cmdOptions
+    }
+}
