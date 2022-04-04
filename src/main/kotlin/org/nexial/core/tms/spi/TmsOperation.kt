@@ -1,3 +1,20 @@
+/*
+ * Copyright 2012-2021 the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * 	http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+
 package org.nexial.core.tms.spi
 
 import org.json.JSONObject
@@ -5,12 +22,13 @@ import org.json.JSONArray
 import org.nexial.core.model.ExecutionSummary
 import org.nexial.core.plugins.ws.WebServiceClient
 import org.nexial.core.tms.model.TmsTestCase
+import org.nexial.core.utils.ConsoleUtils
 
 interface TMSOperation {
     var projectId: String
     var client: WebServiceClient
     var formatter: TmsFormatter
-    var urlPrefix: String
+    var url: String
 
     /**
      * Create a new test suite with the provided suite name
@@ -119,6 +137,6 @@ interface TMSOperation {
      * @param suiteUrl url of the suite
      */
     fun addResults(summary: ExecutionSummary, suiteId: String, scenarioIds: MutableList<String>, suiteUrl: String) {
-        println("Only supported for JIRA TMS tool as of now")
+        ConsoleUtils.error("Only supported for JIRA TMS tool till now.")
     }
 }

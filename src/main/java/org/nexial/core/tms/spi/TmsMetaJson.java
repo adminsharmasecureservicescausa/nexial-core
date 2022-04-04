@@ -1,4 +1,30 @@
+/*
+ * Copyright 2012-2021 the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * 	http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+
 package org.nexial.core.tms.spi;
+
+import org.apache.commons.io.FileUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.nexial.commons.utils.FileUtil;
+import org.nexial.core.tms.model.TestFile;
+import org.nexial.core.tms.model.TmsMeta;
+import org.nexial.core.tms.model.TmsTestCase;
+import org.nexial.core.tms.model.TmsTestFile;
+import org.nexial.core.utils.ConsoleUtils;
 
 import java.io.File;
 import java.io.IOException;
@@ -6,15 +32,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
-import org.apache.commons.io.FileUtils;
-import org.apache.commons.lang3.StringUtils;
-import org.jetbrains.annotations.Nullable;
-import org.nexial.commons.utils.FileUtil;
-import org.nexial.core.tms.model.TestFile;
-import org.nexial.core.tms.model.TmsMeta;
-import org.nexial.core.tms.model.TmsTestCase;
-import org.nexial.core.tms.model.TmsTestFile;
 
 import static org.nexial.core.NexialConst.DEF_CHARSET;
 import static org.nexial.core.NexialConst.GSON;
@@ -35,18 +52,18 @@ public class TmsMetaJson {
     public static TmsMeta retrieveMeta(String path) {
         File metaFile = resolveMetaFile(path);
         if (!FileUtil.isFileReadable(metaFile)) {
-            System.err.println("TMS meta json file not detected in the project");
+            ConsoleUtils.error("TMS meta json file is not detected in the project.");
             System.exit(-1);
         }
         TmsMeta tmsMeta = null;
         try {
             tmsMeta = GSON.fromJson(FileUtils.readFileToString(metaFile, DEF_CHARSET), TmsMeta.class);
             if (tmsMeta == null) {
-                System.err.println("Could not read project TMS meta json file");
+                ConsoleUtils.error("Could not read project TMS meta json file.");
                 System.exit(-1);
             }
         } catch (IOException e) {
-            System.err.println("Unable to parse project TMS meta json file: " + e.getMessage());
+            ConsoleUtils.error("Unable to parse project TMS meta json file: " + e.getMessage());
             System.exit(-1);
         }
 
@@ -67,37 +84,9 @@ public class TmsMetaJson {
         try {
             FileUtils.writeStringToFile(resolveMetaFile(testpath), GSON.toJson(meta), DEF_CHARSET);
         } catch (Exception e) {
-            System.out.println("Unable to write data into the project TMS meta json file: " + e.getMessage());
+            ConsoleUtils.error("Unable to write data into the " + DEF_REL_PROJ_META_JSON + " file: " + e.getMessage());
             System.exit(-1);
         }
-    }
-
-    /**
-     * Return the suite id corresponding to the test file pointed to by the input file path
-     *
-     * @param filepath the path of the nexial test file
-     * @param subplan  the name of the subplan to be considered if the test file is a plan
-     * @return the suite id
-     */
-    public static String retrieveSuiteId(String filepath, String subplan) {
-        TmsMeta meta = retrieveMeta(filepath);
-        if (meta == null || meta.getFiles() == null) {
-            System.err.println("Unable to read meta files");
-            return null;
-        }
-        TestFile testFile = null;
-        String relativePath = getRelativePath(filepath);
-        for (TestFile file : meta.getFiles()) {
-            if (StringUtils.equals(file.getPath(), relativePath)) {
-                testFile = file;
-                break;
-            }
-        }
-        if (testFile == null) {
-            System.out.println("There is no suite associated with the file: " + filepath);
-            System.exit(-1);
-        }
-        return testFile.getSuiteId();
     }
 
     /**
@@ -110,7 +99,7 @@ public class TmsMetaJson {
         TmsMeta meta = retrieveMeta(filepath);
         String projectId = meta.getProjectId();
         if (StringUtils.isEmpty(projectId)) {
-            System.err.println("Project id not detected inside project TMS meta file");
+            ConsoleUtils.error("Project id is not detected inside project TMS meta file.");
             System.exit(-1);
         }
         return meta.getProjectId();
@@ -122,10 +111,9 @@ public class TmsMetaJson {
      * @param filepath the absolute path of the test file
      * @return the relative path
      */
-    @Nullable
     public static String getRelativePath(String filepath) {
         return DEF_LOC_ARTIFACT + "/" +
-               StringUtils.substringAfter(StringUtils.replace(filepath, "\\", "/"), DEF_LOC_ARTIFACT + "/");
+                StringUtils.substringAfter(StringUtils.replace(filepath, "\\", "/"), DEF_LOC_ARTIFACT + "/");
     }
 
     /**
@@ -133,23 +121,22 @@ public class TmsMetaJson {
      *
      * @param filepath the path of the nexial test file
      * @param subplan  the subplan name in case the test file is a plan
-     * @return TmsTestFile instance representing a json enty in the project.tms.json file
+     * @return TmsTestFile instance representing a json entry in the project.tms.json file
      */
     public static TmsTestFile getJsonEntryForFile(String filepath, String subplan) {
         TmsMeta meta = retrieveMeta(filepath);
-        if (meta.getFiles() == null) {
-            List<TestFile> files = new ArrayList<>();
-            meta.setFiles(files);
+        List<TestFile> metaFiles = meta.getFiles();
+        if (metaFiles == null) {
+            meta.setFiles(new ArrayList<>());
         } else {
-            List<TestFile> files = meta.getFiles();
-            for (TestFile file : files) {
+            for (TestFile file : metaFiles) {
                 if (StringUtils.isEmpty(subplan)) {
                     if (StringUtils.equals(file.getPath(), getRelativePath(filepath))) {
                         return new TmsTestFile(meta.getProjectId(), file);
                     }
                 } else {
                     if (StringUtils.equals(file.getPath(), getRelativePath(filepath)) &&
-                        StringUtils.equals(file.getSubplan(), subplan)) {
+                            StringUtils.equals(file.getSubplan(), subplan)) {
                         return new TmsTestFile(meta.getProjectId(), file);
                     }
                 }
@@ -158,13 +145,19 @@ public class TmsMetaJson {
         return new TmsTestFile(meta.getProjectId(), null);
     }
 
+    /**
+     *
+     * @param testCasesToPlanStep is {@link LinkedHashMap} of script step number to the list of {@link TmsTestCase}
+     * @return {@link Map} of testcase name(scenario name) to the {@link TmsTestCase} cache(scenario worksheet)
+     */
     public static Map<String, String> retrieveCache(LinkedHashMap<Integer, List<TmsTestCase>> testCasesToPlanStep) {
-        List<TmsTestCase> testCases = new ArrayList();
+        List<TmsTestCase> testCases = new ArrayList<>();
+        Map<String, String> testCaseCache = new LinkedHashMap<>();
+
         testCasesToPlanStep.forEach((key, value) -> testCases.addAll(value));
-        Map<String, String> testCaseCache = new LinkedHashMap();
         testCases.forEach(testcase -> testCaseCache
-                                          .put(StringUtils.substringBeforeLast(testcase.getTestCaseName(), "/"),
-                                               testcase.getCache()));
+                .put(StringUtils.substringBeforeLast(testcase.getTestCaseName(), "/"),
+                        testcase.getCache()));
         return testCaseCache;
     }
 

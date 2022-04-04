@@ -1,8 +1,24 @@
+/*
+ * Copyright 2012-2021 the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * 	http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+
 package org.nexial.core.tms.spi.jira
 
 import org.apache.commons.io.FileUtils
 import org.apache.commons.lang3.StringUtils
-import org.apache.xpath.operations.Bool
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.simple.JSONValue
@@ -19,13 +35,14 @@ import org.nexial.core.tms.spi.ResponseHandler
 import org.nexial.core.tms.spi.TMSOperation
 import org.nexial.core.tms.spi.TestcaseOrder
 import org.nexial.core.tms.spi.TmsFormatter
+import org.nexial.core.utils.ConsoleUtils
 import org.nexial.core.utils.JSONPath
 import java.io.File
 import java.util.*
 import kotlin.system.exitProcess
 
 class JiraOperations(override var projectId: String, override var client: WebServiceClient,
-                     override var formatter: TmsFormatter, override var urlPrefix: String) : TMSOperation {
+                     override var formatter: TmsFormatter, override var url: String) : TMSOperation {
 
     private var suiteIssueTypeId: String? = null
     private var caseIssueTypeId: String? = null
@@ -38,15 +55,15 @@ class JiraOperations(override var projectId: String, override var client: WebSer
         val suiteType = System.getProperty(TMS_SUITE_ISSUE_TYPE, STORY)
         val caseType = System.getProperty(TMS_CASE_ISSUE_TYPE, SUBTASK)
 
-        val projectInfo = ResponseHandler.handleResponse(client.get("${urlPrefix}project/$projectId", "")) as JSONObject
+        val projectInfo = ResponseHandler.handleResponse(client.get("${url}project/$projectId", "")) as JSONObject
         if (!projectInfo.has(ID)) {
-            println("Unable to retrieve project id of th  $projectId")
+            ConsoleUtils.error("Unable to retrieve project id of th  $projectId")
             exitProcess(-1)
         }
         val suiteIssueInfo = retrieveIssueInfo(suiteType, projectInfo[ID] as String)
         val caseIssueInfo = retrieveIssueInfo(caseType, projectInfo[ID] as String)
         if ((suiteIssueInfo["hierarchyLevel"] as Double) != (caseIssueInfo["hierarchyLevel"] as Double + 1)) {
-            println("Please do check hierarchy level for issue types under JIRA settings. " +
+            ConsoleUtils.error("Please do check hierarchy level for issue types under JIRA settings. " +
                     "$suiteType issue does not support child issue of type $caseType.")
             exitProcess(-1)
         }
@@ -61,14 +78,14 @@ class JiraOperations(override var projectId: String, override var client: WebSer
         val issueData = IssueData(fields)
         val payload = GSON.fromJson(GSON.toJson(issueData), MutableMap::class.java)
         return ResponseHandler.handleResponse(
-            client.post("${urlPrefix}issue", JSONValue.toJSONString(payload))) as JSONObject
+            client.post("${url}issue", JSONValue.toJSONString(payload))) as JSONObject
     }
 
     override fun updateSuite(suiteId: String, testPath: String): JSONObject {
         val issueData = IssueData(Fields(description = formatter.formatSuiteDesc(testPath)))
         val payload = GSON.fromJson(GSON.toJson(issueData), MutableMap::class.java)
         return ResponseHandler.handleResponse(
-            client.put("${urlPrefix}issue/$suiteId", JSONValue.toJSONString(payload))) as JSONObject
+            client.put("${url}issue/$suiteId", JSONValue.toJSONString(payload))) as JSONObject
     }
 
     override fun addSection(sectionName: String, suiteId: String) = JSONObject(mutableMapOf(Pair(ID, suiteId),
@@ -87,28 +104,28 @@ class JiraOperations(override var projectId: String, override var client: WebSer
         val scenarioName = testCase.testCaseName
         setSuiteIssueType()
         if (isNewTestCase) {
-            println("Creating test case '$scenarioName' under the suite id: $id")
+            ConsoleUtils.log("Adding test case '$scenarioName'")
             val issueData = IssueData(Fields(summary = scenarioName, issuetype = Id(id = caseIssueTypeId),
                                              project = Id(key = projectId), parent = Id(id = id),
                                              assignee = Id(id = retrieveAccountId()),
                                              description = "${formatter.formatTestSteps(testCase.testSteps)}"))
             val payload = GSON.fromJson(GSON.toJson(issueData), MutableMap::class.java)
             response = ResponseHandler.handleResponse(
-                client.post("${urlPrefix}issue", JSONValue.toJSONString(payload))) as JSONObject
+                client.post("${url}issue", JSONValue.toJSONString(payload))) as JSONObject
             responseId = response[ID] as String
-            println("Created test case '$scenarioName' with id $responseId")
+            ConsoleUtils.log("Added test case '$scenarioName' with id $responseId")
         } else {
             try {
-                println("Updating test case '$scenarioName' with id: $id")
+                ConsoleUtils.log("Updating test case '$scenarioName'")
                 val issueData = IssueData(Fields(summary = scenarioName,
                                                  description = "${formatter.formatTestSteps(testCase.testSteps)}"))
                 val payload = GSON.fromJson(GSON.toJson(issueData), MutableMap::class.java)
-                response = ResponseHandler.handleResponse(client.put("${urlPrefix}issue/$id",
+                ResponseHandler.handleResponse(client.put("${url}issue/$id",
                                                                      JSONValue.toJSONString(payload))) as JSONObject
                 responseId = id
-                println("Test case '$scenarioName' with id: $id is updated")
+                ConsoleUtils.log("Updated test case '$scenarioName' with id: $id.")
             } catch (e: Exception) {
-                System.err.println("Could not update test case '$scenarioName': ${e.message}")
+                ConsoleUtils.error("Could not update test case '$scenarioName' due to ${e.message}")
                 exitProcess(-1)
             }
         }
@@ -120,22 +137,22 @@ class JiraOperations(override var projectId: String, override var client: WebSer
     override fun delete(suiteId: String, testcaseId: String): Boolean {
         var isDeleted = false
         try {
-            println("Deleting test case: $testcaseId")
-            val response = ResponseHandler.handleResponse(client.delete("${urlPrefix}issue/$testcaseId", "")) as JSONObject
+            ConsoleUtils.log("Deleting test case: $testcaseId")
+            val response = ResponseHandler.handleResponse(client.delete("${url}issue/$testcaseId", "")) as JSONObject
             if(response.has("error")) {
-                println("Unable to delete testcase with id: $testcaseId")
+                ConsoleUtils.error("Unable to delete testcase with id: $testcaseId")
             } else {
-                println("Deleted testcase with id: $testcaseId")
+                ConsoleUtils.log("Deleted testcase with id: $testcaseId")
                 isDeleted = true
             }
         } catch (e: Exception) {
-            println("Unable to delete testcase with id '$testcaseId' due to ${e.message}")
+            ConsoleUtils.error("Unable to delete testcase with id '$testcaseId' due to ${e.message}")
         }
         return isDeleted
     }
 
     override fun updateCaseOrder(suiteId: String, sectionId: String?, order: List<TestcaseOrder>) {
-        println("Reordering not supported for JIRA")
+        ConsoleUtils.error("Reordering is not supported for JIRA.")
         return
     }
 
@@ -155,34 +172,50 @@ class JiraOperations(override var projectId: String, override var client: WebSer
     override fun getSections(suiteId: String): JSONArray = JSONArray().put(JSONObject(mutableMapOf(Pair(ID, suiteId))))
 
     override fun getExistingRuns(suiteId: String): JSONArray? {
-        println("NOT supported get existing test runs for JIRA.")
+        ConsoleUtils.error("NOT supported get existing test runs for JIRA.")
         return null
     }
 
-    override fun closeRun(id: String) = println("NOT Supported to close test run by JIRA")
+    override fun closeRun(id: String) = ConsoleUtils.error("NOT Supported to close test run by JIRA")
 
     override fun getExistingActiveRuns(suiteId: String): JSONArray? {
-        println("NOT Supported to get existing active runs by JIRA")
+        ConsoleUtils.error("NOT Supported to get existing active runs for JIRA")
         return null
     }
 
+    /** Add execution results to mentioned issue as a comment
+     *
+     * @param issueId id of the issue
+     * @param body  result body to upload in the issue comment
+     * @return [JSONObject] of the response after uploadig result
+     */
     private fun addResult(issueId: String, body: String): JSONObject {
         client.addHeader(WS_CONTENT_TYPE, WS_JSON_CONTENT_TYPE)
-        return ResponseHandler.handleResponse(client.post("${urlPrefix}issue/$issueId/comment",
+        return ResponseHandler.handleResponse(client.post("${url}issue/$issueId/comment",
                                                           JSONValue.toJSONString(
                                                               mutableMapOf(Pair("body", body))))) as JSONObject
     }
 
+    /** Upload execution output files
+     *
+     * @param files [MutableList] of execution files to be uploaded
+     * @param issueId id of the issue to which files to be uploaded
+     */
     private fun uploadFiles(files: MutableList<String>, issueId: String) {
         // 1. attach file
         client.addHeader(WS_CONTENT_TYPE, WS_IGMORE_CONTENT_TYPE)
         client.addHeader("X-Atlassian-Token", "no-check")
         files.forEach {
-            println(ResponseHandler.handleResponse(client.postMultipart("${urlPrefix}issue/$issueId/attachments",
-                "file=$it", "file")))
+            ResponseHandler.handleResponse(client.postMultipart("${url}issue/$issueId/attachments",
+               "file=$it", "file"))
         }
     }
 
+    /** Upload execution files and create and return execution report information
+     *
+     * @param issueId id of the issue to which execution output to be uploaded
+     * @param summary [ExecutionSummary] from which result data to be uploaded
+     */
     private fun updateResult(issueId: String, summary: ExecutionSummary): String {
         // 1. attach file
         val excelReports = StringBuilder()
@@ -210,6 +243,12 @@ class JiraOperations(override var projectId: String, override var client: WebSer
                 "|$excelReports"
     }
 
+    /** Get common body prefix for the execution result
+     *
+     * @param summary [ExecutionSummary] of the exection output to be uploaded
+     * @return basic execution result e.g. Start time, elapsed time
+     *
+     */
     private fun getBodyPrefix(summary: ExecutionSummary): String {
         val startTime = df.format(Date(summary.startTime))
         val elapsedTime = DateUtility.formatStopWatchTime(summary.elapsedTime)
@@ -218,29 +257,40 @@ class JiraOperations(override var projectId: String, override var client: WebSer
                 "|${COLOR1}Execution Time$COLOR_END_TEXT$NL*$elapsedTime*$NL"
     }
 
+    /** Retrieve supported JIRA issue types information for provided project
+     *
+     * @param typeName name of the issue type e.g. Epic, Task, Subtask
+     * @param projectId id of the project to retrieve issue type information from
+     * @return [Map] of issue type information
+     */
     private fun retrieveIssueInfo(typeName: String, projectId: String): Map<*, *> {
-        val jsonArray = ResponseHandler.handleResponse(client.get("${urlPrefix}issuetype", ""))
+        val jsonArray = ResponseHandler.handleResponse(client.get("${url}issuetype", ""))
         val issueTypesResponse = JSONPath.find(jsonArray as JSONArray, "[name=$typeName]")
         if (issueTypesResponse != null) {
             if (issueTypesResponse.startsWith("{") && issueTypesResponse.endsWith("}")) {
-                val issueTypeData = GSON.fromJson(issueTypesResponse, MutableMap::class.java)
-                if (getValidIssueInfo(issueTypeData as MutableMap<String, Any>, projectId)) return issueTypeData
+                val issueTypeData = GSON.fromJson(issueTypesResponse, MutableMap::class.java) as MutableMap<String, Any>
+                if (getValidIssueInfo(issueTypeData, projectId)) return issueTypeData
 
             } else if (issueTypesResponse.startsWith("[") && issueTypesResponse.endsWith("]")) {
                 val issueTypesList = GSON.fromJson(issueTypesResponse, MutableList::class.java)
                 for (i in 0 until issueTypesList.size) {
-                    val issueTypeData = issueTypesList[i] as MutableMap<*, *>
-                    if (getValidIssueInfo(issueTypeData as MutableMap<String, Any>, projectId)) return issueTypeData
+                    val issueTypeData = issueTypesList[i] as MutableMap<String, Any>
+                    if (getValidIssueInfo(issueTypeData, projectId)) return issueTypeData
                 }
             }
         }
-        println("Provided issue type $typeName not supported for your JIRA.")
-        // todo might need to check for particular project
+        ConsoleUtils.error("Provided issue type $typeName not supported for your JIRA.")
         val json1 = JSONPath.find(jsonArray, "name => distinct")
-        println("Supported JIRA issue types list:: $json1")
+        ConsoleUtils.error("Supported JIRA issue types list:: $json1")
         exitProcess(-1)
     }
 
+    /** Check if given jira issue type is valid for given project
+     *
+     * @param map [MutableMap] of the issueType information
+     * @param expectedProjectId [String] expected project id to validate available project id from issue type information
+     * @return [Boolean] if issue type is valid for expected project id
+     */
     private fun getValidIssueInfo(map: MutableMap<String, Any>, expectedProjectId: String): Boolean {
         if (map.containsKey("scope")) {
             val scope = map["scope"] as Map<*, *>
@@ -251,9 +301,13 @@ class JiraOperations(override var projectId: String, override var client: WebSer
         return false
     }
 
+    /** Retrieve account id of the user importing Nexial script/plan to assign issue
+     *
+     * @return account id of the user
+     */
     private fun retrieveAccountId(): String? {
         if (accountId != null) return accountId
-        val jsonArray = ResponseHandler.handleResponse(client.get("${urlPrefix}users/search", "")) as JSONArray
+        val jsonArray = ResponseHandler.handleResponse(client.get("${url}users/search", "")) as JSONArray
 
         for (i in 0 until jsonArray.length()) {
             val jsonObject = jsonArray[i] as JSONObject
@@ -268,8 +322,12 @@ class JiraOperations(override var projectId: String, override var client: WebSer
     }
 }
 
+/** POJO to create issue/suite. */
 data class Fields(val summary: String? = null, val description: String? = null, val issuetype: Id? = null,
                   val project: Id? = null, val parent: Id? = null, val assignee: Id? = null)
 
+/** POJO to create issue id object. */
 data class Id(val id: String? = null, val key: String? = null)
+
+/** POJO to create issue data object. */
 data class IssueData(val fields: Fields?)

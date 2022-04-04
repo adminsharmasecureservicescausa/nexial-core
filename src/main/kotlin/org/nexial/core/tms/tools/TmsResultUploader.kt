@@ -17,26 +17,31 @@
 package org.nexial.core.tms.tools
 
 import com.google.gson.Gson
-import org.apache.commons.cli.CommandLine
 import org.apache.commons.cli.DefaultParser
 import org.apache.commons.cli.Options
 import org.apache.commons.cli.ParseException
 import org.apache.commons.io.FileUtils
+import org.apache.commons.lang3.ArrayUtils
 import org.apache.commons.lang3.StringUtils
 import org.nexial.commons.utils.FileUtil
 import org.nexial.commons.utils.RegexUtils
-import org.nexial.core.NexialConst.*
+import org.nexial.core.NexialConst.DEF_CHARSET
+import org.nexial.core.NexialConst.OPT_OUT_DIR
 import org.nexial.core.model.ExecutionSummary
 import org.nexial.core.tms.TmsConst.*
 import org.nexial.core.tms.spi.TmsProcessor
+import org.nexial.core.utils.ConsoleUtils
 import java.io.File
 import java.io.File.separator
 import java.io.FileFilter
 import kotlin.system.exitProcess
 
 /**
- * Upload the Nexial Test result provided output as the argument, if the file has not been imported before
- * creates a new Test Suite, otherwise updates the existing one
+ * Upload the Nexial Test result of the already imported test script/plan by providing output in the argument.
+ * This accepts two arguments -output and -latestFrom
+ * Usage:-
+ * 1. To upload specific result - <br>nexial-tms-result-uploader.cmd|sh -output "C:/projects/demo/output/20221212_124316</br>
+ * 2. To upload latest result of the project :- <br>nexial-tms-result-uploader.cmd|sh -output "C:/projects/demo</br>
  */
 object TmsResultUploader {
     @Throws(ParseException::class)
@@ -46,51 +51,62 @@ object TmsResultUploader {
         if (cmd.hasOption(OUTPUT)) {
             val output = cmd.getOptionValue(OUTPUT)
             importResultsToTms(output)
-        } else if(cmd.hasOption(LATEST_FROM)){
-            uploadLatestResult(cmd)
+        } else if (cmd.hasOption(LATEST_FROM)) {
+            val project = cmd.getOptionValue(LATEST_FROM)
+            uploadLatestResult(project)
         } else {
-            System.err.println("The unsupported options for batch file.")
+            ConsoleUtils.error("Options are unsupported for uploading execution result.")
             exitProcess(-1)
         }
     }
 
+    /**
+     * Import test execution result to already imported testcases from the output folder provided by user.
+     *
+     * @param output fully qualified output folder path containing execution-summary.json.
+     */
     private fun importResultsToTms(output: String) {
-        if(!FileUtils.isDirectory(File(output))){
-            println("$output is not a output directory")
+        if (!FileUtils.isDirectory(File(output))) {
+            ConsoleUtils.error("$output is not a output directory.")
             exitProcess(-1)
         }
 
         System.setProperty(OPT_OUT_DIR, output)
         val executionSummary = "$output/$EXECUTION_SUMMARY"
-        if(!FileUtil.isFileReadable(File(executionSummary))) {
-            println("File '$executionSummary' doesn't exist or is not readable.")
+        if (!FileUtil.isFileReadable(File(executionSummary))) {
+            ConsoleUtils.error("File '$executionSummary' doesn't exist or is not readable.")
             exitProcess(-1)
         }
 
         val summary = Gson().fromJson(FileUtils.readFileToString(File(executionSummary), DEF_CHARSET),
-                                      ExecutionSummary::class.java)
+            ExecutionSummary::class.java)
         TmsProcessor().importResultsToTms(summary)
     }
 
-    private fun uploadLatestResult(cmd: CommandLine) {
-        val project = cmd.getOptionValue(LATEST_FROM)
 
-        if(System.getenv("NEXIAL_OUTPUT") != null) {
-            println("Upload is NOT supported if 'NEXIAL_OUTPUT' is set up")
+    /**
+     * Upload latest execution result from specified project.
+     *
+     * @param project fully qualified project path to upload the latest results from
+     */
+    private fun uploadLatestResult(project: String) {
+        if (System.getenv("NEXIAL_OUTPUT") != null) {
+            ConsoleUtils.error("Upload is NOT supported if 'NEXIAL_OUTPUT' is set up.")
             exitProcess(-1)
         }
 
         val nexialOutput = StringUtils.appendIfMissing(project, separator) + OUTPUT
-        if(!FileUtils.isDirectory(File(nexialOutput))) {
-            println("Nexial output '$nexialOutput' is not a directory")
+        if (!FileUtils.isDirectory(File(nexialOutput))) {
+            ConsoleUtils.error("Nexial output '$nexialOutput' is not a directory.")
             exitProcess(-1)
         }
 
-        val directories = File(nexialOutput).listFiles(FileFilter { it.isDirectory &&
-                                                                    RegexUtils.match(it.name, REGEX_PATTERN) })
+        val directories = File(nexialOutput).listFiles(FileFilter {
+            it.isDirectory && RegexUtils.match(it.name, REGEX_PATTERN)
+        })
 
-        if(directories == null || directories.isEmpty()) {
-            println("There is no output folder available to upload")
+        if (ArrayUtils.isEmpty(directories)) {
+            ConsoleUtils.error("There is no output folder available to upload.")
             exitProcess(-1)
         }
 
@@ -104,10 +120,10 @@ object TmsResultUploader {
     private fun initCmdOptions(): Options {
         val cmdOptions = Options()
         cmdOptions.addOption(LATEST_FROM, true,
-                             "[REQUIRED] if -$OUTPUT is missing] The fully qualified path of the project.")
+            "[REQUIRED] if -$OUTPUT is missing] The fully qualified path of the project.")
 
         cmdOptions.addOption(OUTPUT, true,
-                             "[REQUIRED] if -$LATEST_FROM is missing] The fully qualified path of the test output.")
+            "[REQUIRED] if -$LATEST_FROM is missing] The fully qualified path of the test output.")
         return cmdOptions
     }
 }

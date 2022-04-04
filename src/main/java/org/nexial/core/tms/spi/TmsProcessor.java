@@ -37,9 +37,9 @@ import org.nexial.core.tms.model.TestFile;
 import org.nexial.core.tms.model.TmsSuite;
 import org.nexial.core.tms.model.TmsTestCase;
 import org.nexial.core.tms.model.TmsTestFile;
+import org.nexial.core.utils.ConsoleUtils;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
 
-import static org.nexial.core.NexialConst.Project.*;
 import static org.nexial.core.NexialConst.TMSSettings.TMS_SOURCE;
 import static org.nexial.core.excel.Excel.MIN_EXCEL_FILE_SIZE;
 import static org.nexial.core.tms.TmsConst.*;
@@ -47,6 +47,9 @@ import static org.nexial.core.tms.spi.ReadPlan.scriptToStep;
 import static org.nexial.core.tms.spi.TmsMetaJson.*;
 import static org.nexial.core.utils.ExecUtils.RUNTIME_ARGS;
 
+/**
+ * Perform processing on script excel, plan excel and project.tms.json to retrieve testcases meta data
+ */
 public class TmsProcessor {
     private String projectId;
 
@@ -60,44 +63,41 @@ public class TmsProcessor {
     public void importToTms(String filepath, String subplan) {
         TmsTestFile tmsFile = getJsonEntryForFile(filepath, subplan);
         if (!FileUtil.isFileReadWritable(filepath, MIN_EXCEL_FILE_SIZE)) {
-            System.err.println("File '" + filepath + "' is not readable or writable");
+            ConsoleUtils.error("File '" + filepath + "' is not readable or writable");
             System.exit(-1);
         }
         projectId = tmsFile.getProjectId();
         TestFile file = tmsFile.getFile();
-        TestFile updatedTestFile;
-        if (StringUtils.isEmpty(subplan)) {
-            updatedTestFile = processScript(filepath, file);
-        } else {
-            updatedTestFile = processPlan(filepath, file, subplan);
-        }
+        TMSOperation tms = new TmsFactory().getTmsInstance(projectId);
+        TestFile updatedTestFile = StringUtils.isEmpty(subplan) ?
+                processScript(filepath, file, tms) : processPlan(filepath, file, subplan, tms);
         updateMeta(filepath, updatedTestFile);
     }
 
     /**
      * Import execution results to a respective test script/plan suite if present
      *
-     * @param summary the execution summary of the nexial script/plan execution
+     * @param summary {@link ExecutionSummary} of the nexial script/plan execution
      */
     public void importResultsToTms(ExecutionSummary summary) {
         // todo remove jira condition if other result upload code
-        new ClassPathXmlApplicationContext(CLASSPATH_NEXIAL_INIT_XML);
+        TMSOperation tms = new TmsFactory().getTmsInstance(projectId);
         String source = System.getProperty(TMS_SOURCE);
         if (source == null || !StringUtils.equals(source, JIRA)) {
-            System.out.println("Tms source is null or Uploading results NOT supported for '" + source + "' TMS source");
+            ConsoleUtils.error("Tms source is null or Uploading results NOT supported for '" + source + "' TMS source");
             System.exit(1);
         }
 
         Map<String, String> referenceData = summary.getReferenceData();
         if(referenceData == null) {
-            System.out.println("Unable to find runtime args. Exiting...");
+           ConsoleUtils.error("Unable to find runtime args. Exiting...");
             System.exit(-1);
         }
         List<String> runtimeArgs = TextUtils.toList(referenceData.get(RUNTIME_ARGS), " ", true);
         int index;
         if(runtimeArgs.contains("-" + SCRIPT)) {
             index = runtimeArgs.indexOf("-" + SCRIPT);
-            uploadResults(runtimeArgs.get(index + 1), summary, "");
+            uploadResults(runtimeArgs.get(index + 1), "", summary, tms);
         } else if(runtimeArgs.contains("-" + PLAN)){
             index = runtimeArgs.indexOf("-" + PLAN);
             TextUtils.toList(runtimeArgs.get(index + 1), ",", true).forEach(path -> {
@@ -107,13 +107,13 @@ public class TmsProcessor {
                                                .map(ExecutionSummary::getPlanName).distinct()
                                                .collect(Collectors.toList());
                 if(CollectionUtils.isEmpty(subplans)) {
-                    System.out.println("No subplan results found. Exiting...");
+                   ConsoleUtils.error("No subplan results found. Exiting...");
                     System.exit(-1);
                 }
-                subplans.forEach(subplan -> uploadResults(path, summary, subplan));
+                subplans.forEach(subplan -> uploadResults(path, subplan, summary, tms));
             });
         } else {
-            System.out.println("Unable to find runtime runtimeArgs to upload result. Exiting....");
+           ConsoleUtils.error("Unable to find runtime runtimeArgs to upload result. Exiting....");
             System.exit(-1);
         }
     }
@@ -134,31 +134,36 @@ public class TmsProcessor {
     }
 
     /**
-     * Process a nexial script testFile and create of update a suite depending upon whether a suite corresponding
+     * Process a nexial script testFile and create or update a suite depending upon whether a suite corresponding
      * to the script is existing or not
      * @param testPath the path of the script testFile
      * @param testFile     the {@link TestFile} instance representing the entry for the script testFile in the project.tms.json
+     * @param tms instance of {@link TMSOperation} user want to perform
      * @return the updated TestFile instance for the script testFile
      */
-    private TestFile processScript(String testPath, TestFile testFile) {
+    private TestFile processScript(String testPath, TestFile testFile, TMSOperation tms) {
         TmsSuite suite;
         boolean isUpdated;
         List<TmsTestCase> testCases = ReadScript.loadScript(testPath);
         String suiteName = FilenameUtils.removeExtension(new File(testPath).getName());
         if (testFile == null) {
-            SuiteUpload upload = new SuiteUpload(projectId, suiteName, testPath);
-            System.out.println("Initiated suite upload for script");
+            SuiteUpload upload = new SuiteUpload(suiteName, testPath, tms);
+            ConsoleUtils.log("Initiated suite upload.");
             suite = upload.uploadScript(testCases);
-            isUpdated = true;
-            System.out.println("Suite upload completed.");
+            isUpdated = suite != null;
+            if(!isUpdated) {
+                ConsoleUtils.log("Failed to upload suite.");
+                System.exit(-1);
+            }
+            ConsoleUtils.log("Completed suite upload with id: " + suite.getId());
         } else {
             String suiteId = testFile.getSuiteId();
-            SuiteUpdate update = new SuiteUpdate(projectId, suiteName, testFile, testPath);
-            System.out.println("Suite update initiated for suiteId: " + suiteId);
+            SuiteUpdate update = new SuiteUpdate(suiteName, testFile, testPath, tms);
+            ConsoleUtils.log("Initiated suite update for suite: " + suiteId);
             if (!update.shouldUpdateSuite()) { System.exit(0); }
             suite = update.scriptSuiteUpdate(testCases);
-            isUpdated = update.isUpdated();
-            System.out.println("Suite update completed.");
+            isUpdated = update.isUpdated() && suite != null;
+            ConsoleUtils.log("Completed suite update for suite: " + suiteId);
         }
         if(isUpdated) UpdateTestFiles.updateScriptFile(testPath, suite, true);
         return getScriptJson(testPath, suite, testCases, testFile);
@@ -200,35 +205,36 @@ public class TmsProcessor {
      * @param testPath the path of the plan testFile
      * @param testFile     the existing json entry in the project.tms.json corresponding to the plan testFile
      * @param subplan  the subplan name
+     * @param tms instance of {@link TMSOperation} user want to perform
      * @return the updated TestFile instance for the script testFile
      */
-    private TestFile processPlan(String testPath, TestFile testFile, String subplan) {
-        LinkedHashMap<Integer, List<TmsTestCase>> testCasesToPlanStep = ReadPlan.loadPlan(testPath, subplan);
+    private TestFile processPlan(String testPath, TestFile testFile, String subplan, TMSOperation tms) {
         Map<Integer, Map<String, String>> testCaseMap;
-        String suiteName = FilenameUtils.removeExtension(new File(testPath).getName()) + "/" + subplan;
         TmsSuite suite;
         boolean isUpdated;
 
+        LinkedHashMap<Integer, List<TmsTestCase>> testCasesToPlanStep = ReadPlan.loadPlan(testPath, subplan);
+        String suiteName = FilenameUtils.removeExtension(new File(testPath).getName()) + "/" + subplan;
+
         if (testFile == null) {
-            System.out.println("Initiated suite upload");
-            SuiteUpload upload = new SuiteUpload(projectId, suiteName, testPath);
+           ConsoleUtils.log("Initiated suite upload");
+            SuiteUpload upload = new SuiteUpload(suiteName, testPath, tms);
             suite = upload.uploadPlan(testCasesToPlanStep);
             testCaseMap = upload.getTestCaseToStep();
             isUpdated = true;
-            System.out.println("Suite upload completed with new suite id: " + suite.getId());
+            ConsoleUtils.log("Suite upload completed for suite: " + suite.getId());
         } else {
-            System.out.println("Initiating suite update for suite id: " + testFile.getSuiteId());
-            SuiteUpdate update = new SuiteUpdate(projectId, suiteName, testFile, testPath);
+           ConsoleUtils.log("Initiating suite update for suite: " + testFile.getSuiteId());
+            SuiteUpdate update = new SuiteUpdate(suiteName, testFile, testPath, tms);
             if (!update.shouldUpdateSuite()) { System.exit(-1); }
             suite = update.planSuiteUpdate(testCasesToPlanStep);
             testCaseMap = update.getTestCaseToStep();
             isUpdated = update.isUpdated();
-            System.out.println("Suite update completed.");
+            ConsoleUtils.log("Suite update completed for suite: " + suite.getId());
         }
         // update the plan testFile with test case ids
-        System.out.println("Updating test testFile: " + testPath);
         if(isUpdated) UpdateTestFiles.updatePlanFile(testPath, suite, subplan);
-        System.out.println("Test File update complete");
+        ConsoleUtils.log("Test file update completed.");
         return getPlanJson(testPath, suite, getScriptFiles(testCaseMap), testFile,
                            subplan, retrieveCache(testCasesToPlanStep));
     }
@@ -239,8 +245,9 @@ public class TmsProcessor {
      * @param filepath    path of the script testFile
      * @param suite       existing suite details
      * @param scriptFiles the List of {@link TestFile} instances for the scenarios in the subplan testFile to each plan step
-     * @param testFile        the existing json entry in the project.tms.json corresponding to the plan testFile and subplan
+     * @param testFile    the existing json entry in the project.tms.json corresponding to the plan testFile and subplan
      * @param subplan     the subplan name
+     * @param cache       {@link Map} of scenario to the cache
      * @return updated json entry for the script
      */
     private static TestFile getPlanJson(String filepath, TmsSuite suite, List<TestFile> scriptFiles,
@@ -256,6 +263,12 @@ public class TmsProcessor {
         return testFile;
     }
 
+    /**
+     * Retrieve list of script files as a {@link TestFile} from subplan of plan file
+     *
+     * @param testCaseToStep map of plan step to testcases with testcase name and testcase id
+     * @return {@link List} of {@link TestFile} with script data
+     */
     @NotNull
     private static List<TestFile> getScriptFiles(Map<Integer, Map<String, String>> testCaseToStep) {
         List<TestFile> scriptFiles = new ArrayList<>();
@@ -263,7 +276,7 @@ public class TmsProcessor {
             TestFile script = new TestFile();
             script.setPath(getRelativePath(scriptToStep.get(step)));
             script.setFileType(SCRIPT);
-            script.setStepId("" + step);
+            script.setStepId(String.valueOf(step));
             List<Scenario> scenarios = new ArrayList<>();
 
             testCases.forEach((testCase, testCaseId) -> scenarios.add(
@@ -274,24 +287,31 @@ public class TmsProcessor {
         return scriptFiles;
     }
 
-    private void uploadResults(String testPath, ExecutionSummary summary, String subplan) {
+    /**
+     * Upload execution result to already imported testcases to provided tms tool
+     *
+     * @param testPath path of script file/plan file for which result to be uploaded
+     * @param subplan of the plan file only, empty in case of script file
+     * @param summary {@link ExecutionSummary} from the execution output file
+     */
+    private void uploadResults(String testPath, String subplan, ExecutionSummary summary, TMSOperation tms) {
         if (!FileUtil.isFileReadWritable(testPath, MIN_EXCEL_FILE_SIZE)) {
-            System.err.println("File " + testPath + " is not readable or writable");
+            ConsoleUtils.error("File " + testPath + " is not readable or writable");
             System.exit(-1);
         }
         TmsTestFile tmsFile = getJsonEntryForFile(testPath, subplan);
         projectId = tmsFile.getProjectId();
         TestFile file = tmsFile.getFile();
         if (file == null) {
-            System.err.println("Script is not imported. So can't import Test results");
+            ConsoleUtils.error("Script is not imported. So can't import Test results");
             return;
         }
         String suiteName = FilenameUtils.removeExtension(new File(testPath).getName());
         if (StringUtils.isNotEmpty(subplan)) { suiteName += "/" + subplan; }
         String suiteId = file.getSuiteId();
-        SuiteUpdate update = new SuiteUpdate(projectId, suiteName, file, testPath);
-        System.out.println("Initiating Test Result update for suiteId: " + suiteId);
+        SuiteUpdate update = new SuiteUpdate(suiteName, file, testPath, tms);
+        ConsoleUtils.log("Initiating Test Result upload for suiteId: " + suiteId);
         update.addResults(summary, StringUtils.isEmpty(subplan));
-        System.out.println("Test result update for suiteId: " + suiteId + " completed");
+        ConsoleUtils.log("Test result upload completed for suiteId: " + suiteId);
     }
 }

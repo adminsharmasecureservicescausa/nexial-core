@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 import org.apache.commons.collections4.MapUtils;
@@ -33,9 +34,11 @@ import org.nexial.core.excel.Excel;
 import org.nexial.core.excel.Excel.Worksheet;
 import org.nexial.core.tms.model.TmsSuite;
 import org.nexial.core.tms.model.TmsTestCase;
+import org.nexial.core.utils.ConsoleUtils;
 import org.nexial.core.utils.InputFileUtils;
 
 import static org.nexial.core.NexialConst.Data.DEF_OPEN_EXCEL_AS_DUP;
+import static org.nexial.core.NexialConst.NL;
 import static org.nexial.core.tms.spi.ReadPlan.scriptToStep;
 
 /**
@@ -44,11 +47,12 @@ import static org.nexial.core.tms.spi.ReadPlan.scriptToStep;
 public class UpdateTestFiles {
 
     /**
-     * Update the plan file with the suite id and the scenarios in the script file mentioned in the subplan with the
-     * corresponding test case ids
+     * Update the plan file with the suite id and the scenarios in the script file mentioned in the subplan
+     * with the corresponding test case ids.
      *
-     * @param suite   suite details
-     * @param subplan the subplan name
+     * @param testPath plan file path to update
+     * @param suite    suite details
+     * @param subplan  the subplan name
      */
     protected static void updatePlanFile(String testPath, TmsSuite suite, String subplan) {
         deduplicateValues(scriptToStep).forEach((row, scriptFile) -> updateScriptFile(scriptFile, suite, false));
@@ -56,7 +60,7 @@ public class UpdateTestFiles {
     }
 
     /**
-     * Update the scenarios in the script file with the suite id and test case ids
+     * Update the scenarios in the script file with the suite id and test case ids.
      *
      * @param scriptFile the path of the script file
      * @param suite      suite details
@@ -66,10 +70,10 @@ public class UpdateTestFiles {
         Map<String, String> updatedTestIds = new LinkedHashMap<>();
         Excel script = null;
         try {
-            System.out.println("Updating test file: " + scriptFile);
+            ConsoleUtils.log("Updating test file: " + scriptFile);
             script = InputFileUtils.resolveValidScript(scriptFile);
             if (script == null) {
-                System.err.println("\nUnable to read script file: " + scriptFile);
+                ConsoleUtils.error("Unable to read script file: " + scriptFile);
                 if (MapUtils.isNotEmpty(updatedTestIds)) { logChanges(scriptFile, updatedTestIds); }
                 return;
             }
@@ -91,19 +95,22 @@ public class UpdateTestFiles {
             }
             script.save();
             FileUtils.copyFile(script.getFile(), new File(scriptFile));
+            ConsoleUtils.log("Updated test file: " + scriptFile);
             script.close();
         } catch (IOException e) {
-            System.out.println();
-            System.err.println("Unable to update to excel file: " + e.getMessage());
+            ConsoleUtils.log("");
+            ConsoleUtils.error("Unable to update to excel file: " + e.getMessage());
             if (MapUtils.isNotEmpty(updatedTestIds)) { logChanges(scriptFile, updatedTestIds); }
         } finally {
-            if (script != null) { try { script.close(); } catch (IOException ex) { } }
+            if (script != null) { try { script.close(); } catch (IOException ex) {
+                ConsoleUtils.log("Unable to close script excel");
+            } }
         }
     }
 
     /**
-     * Update the current suite id and test id in the scenario with the new suite id and test id and return the updated
-     * ids
+     * Update the current suite id and test id in the scenario with the new suite id and test id and
+     * return the updated ids.
      *
      * @param oldId    the current contents of the "test id" cell in the scenario
      * @param suiteId  suite id
@@ -114,17 +121,17 @@ public class UpdateTestFiles {
     private static String getUpdatedTestId(String suiteId, String oldId, String newId, boolean isScript) {
         if (StringUtils.contains(oldId, suiteId)) {
             if (isScript) {
-                oldId = StringUtils.replace(oldId, StringUtils.substringBetween(suiteId, "\n"),
-                                            suiteId + "/" + newId + "\n");
+                oldId = StringUtils.replace(oldId, StringUtils.substringBetween(suiteId, NL),
+                                            StringUtils.join(suiteId, "/", newId,NL));
             }
         } else {
-            oldId += suiteId + "/" + newId + "\n";
+            oldId += StringUtils.join(suiteId, "/", newId,NL);
         }
         return oldId;
     }
 
     /**
-     * Write the suite id into the plan file inside the subplan specified
+     * Write the suite id into the plan file in the subplan specified.
      *
      * @param subplan the subplan name
      * @param suite   the suite details
@@ -135,29 +142,34 @@ public class UpdateTestFiles {
         try {
             excel = new Excel(testPlanFile, DEF_OPEN_EXCEL_AS_DUP, false);
             List<Worksheet> subplans = InputFileUtils.retrieveValidPlanSequence(excel);
-            Worksheet sheet = subplans.stream().filter(p -> p.getName().equals(subplan)).findFirst().get();
+            Optional<Worksheet> first = subplans.stream().filter(p -> p.getName().equals(subplan)).findFirst();
+            if(!first.isPresent()) {
+                ConsoleUtils.error("Unable to find subplan '" + subplan + "' inside the plan file '" + testPath + "'.");
+                System.exit(-1);
+            }
+            Worksheet sheet = first.get();
             TmsTestCase tmsTestScenario = new TmsTestCase(sheet);
             tmsTestScenario.setTmsIdRef(suite.getId());
             tmsTestScenario.writeToFile();
             excel.save();
             FileUtils.copyFile(sheet.getFile(), testPlanFile);
         } catch (IOException e) {
-            System.err.println("Unable to read/write to the plan file: " + e.getMessage());
-            System.out.println();
-            System.err.println("Please update the suite id in (Column H) of \n" +
-                               " Subplan   :: '" + subplan + "'\n" +
-                               " Plan File ::'" + testPath + "'\n" +
+            ConsoleUtils.error("Unable to read/write to the plan file: " + e.getMessage());
+            ConsoleUtils.log("");
+            ConsoleUtils.error("Please update the suite id in (Column H) of " + NL +
+                               " Subplan   :: '" + subplan + "'" + NL +
+                               " Plan File ::'" + testPath + "'" + NL +
                                " Suite ID  :: " + suite.getId());
-            System.out.println();
+            ConsoleUtils.log("");
         } finally {
             if (excel != null) {
-                try { excel.close(); } catch (IOException e) { }
+                try { excel.close(); } catch (IOException e) { ConsoleUtils.error("Unable to close the plan excel"); }
             }
         }
     }
 
     /**
-     * Remove duplicate entries of script file in cae of plan.
+     * Remove duplicate entries of script file in case of plan.
      *
      * @param map Map of duplicated script values
      * @return map of unique scripts values
@@ -172,17 +184,17 @@ public class UpdateTestFiles {
     }
 
     private static void logChanges(String scriptFile, Map<String, String> updatedTestIds) {
-        System.out.println();
-        System.err.println("Please update 'test id column(H) of " +  scriptFile + "' with following tms ref:");
-        System.err.println(StringUtils.rightPad("-", 90, "-"));
-        System.err.println(StringUtils.rightPad("Worksheet", 35, " ") + "| TMS Reference ");
-        System.err.println(StringUtils.rightPad("-", 90, "-"));
+        ConsoleUtils.error("");
+        ConsoleUtils.error("Please update 'test id column(H) of " +  scriptFile + "' with following tms ref:");
+        ConsoleUtils.error(StringUtils.rightPad("-", 90, "-"));
+        ConsoleUtils.error(StringUtils.rightPad("Worksheet", 35, " ") + "| TMS Reference ");
+        ConsoleUtils.error(StringUtils.rightPad("-", 90, "-"));
 
         updatedTestIds.forEach((sheetName, testId) -> {
-            System.err.println(StringUtils.rightPad(sheetName, 35, " ") + "| " +
-                               StringUtils.replace(testId.trim(), "\n", "\\n"));
-            System.err.println(StringUtils.rightPad("-", 90, "-"));
+            ConsoleUtils.error(StringUtils.rightPad(sheetName, 35, " ") + "| " +
+                    StringUtils.replace(testId.trim(), NL, "\\n"));
+            ConsoleUtils.error(StringUtils.rightPad("-", 90, "-"));
         });
-        System.out.println();
+        ConsoleUtils.error("");
     }
 }

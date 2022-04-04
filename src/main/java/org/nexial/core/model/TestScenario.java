@@ -17,12 +17,6 @@
 
 package org.nexial.core.model;
 
-import java.io.IOException;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
@@ -40,6 +34,12 @@ import org.nexial.core.excel.ExcelAddress;
 import org.nexial.core.excel.ExcelArea;
 import org.nexial.core.logs.ExecutionLogger;
 import org.nexial.core.utils.ConsoleUtils;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 import static org.nexial.core.CommandConst.CMD_REPEAT_UNTIL;
 import static org.nexial.core.CommandConst.CMD_SECTION;
@@ -160,7 +160,7 @@ public class TestScenario {
         executionSummary.setEndTime(System.currentTimeMillis());
         executionSummary.setFailedFast(shouldFailFast);
         executionSummary.aggregatedNestedExecutions(context);
-        // gatherScenarioData();
+
         // refill macro steps
         ExecutionResultHelper helper = new ExecutionResultHelper(allSteps, worksheet, executionSummary);
         helper.updateScenarioResults();

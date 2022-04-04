@@ -1,3 +1,20 @@
+/*
+ * Copyright 2012-2021 the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * 	http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+
 package org.nexial.core.tms.spi;
 
 import java.io.File;
@@ -17,6 +34,7 @@ import org.nexial.core.model.TestProject;
 import org.nexial.core.tms.model.TmsCustomStep;
 import org.nexial.core.tms.model.TmsTestCase;
 import org.nexial.core.tms.model.TmsTestStep;
+import org.nexial.core.utils.ConsoleUtils;
 import org.nexial.core.utils.InputFileUtils;
 
 import static org.nexial.core.excel.ExcelConfig.*;
@@ -27,10 +45,10 @@ import static org.nexial.core.excel.ExcelConfig.*;
 public class ReadScript {
 
     /**
-     * Parse the script file specified by the provided path and return the {@link List} of Test Cases for it
+     * Parse the script file specified by the filepath and return the {@link List} of Test Cases for it.
      *
      * @param filepath the path of the script file
-     * @return List of test cases
+     * @return List of test cases mapped to scenarios
      */
     public static List<TmsTestCase> loadScript(String filepath) {
         List<TmsTestCase> testCases = new ArrayList<>();
@@ -48,8 +66,7 @@ public class ReadScript {
                 testCases.add(testCase);
             }
         } catch (Exception e) {
-            System.err.println("Error occurred while parsing the excel file: " + filepath + " : " + e.getMessage());
-            e.getStackTrace();
+            ConsoleUtils.error("Error occurred while parsing the excel file: " + filepath + " : " + e.getMessage());
             System.exit(-1);
         }
         return testCases;
@@ -65,19 +82,19 @@ public class ReadScript {
     protected static Excel getScript(String testScriptPath) {
         File testScriptFile = new File(testScriptPath);
         if (!testScriptFile.exists()) {
-            System.err.println("The path specified does not exist");
+            ConsoleUtils.error("The path specified does not exist");
             System.exit(-1);
         }
 
         Excel script = InputFileUtils.resolveValidScript(testScriptPath);
         if (script == null) {
-            System.err.println("Invalid test script - " + testScriptPath);
+            ConsoleUtils.error("Invalid test script - " + testScriptPath);
             System.exit(-1);
         }
 
         TestProject project = TestProject.newInstance(testScriptFile);
         if (!project.isStandardStructure()) {
-            System.err.println("specified test script (" + testScriptFile + ") not following standard project " +
+            ConsoleUtils.error("specified test script (" + testScriptFile + ") not following standard project " +
                                "structure, related directories would not be resolved from commandline arguments.");
             System.exit(-1);
         }
@@ -86,11 +103,11 @@ public class ReadScript {
     }
 
     /**
-     * Parse each scenario present in the script and return a list if Test Steps inside the scenario
+     * Parse each scenario present in the script and return a list of the test steps(activities) inside the scenario.
      *
      * @param scenario  A scenario in the Nexial script, mapped to a single Test Case
      * @param worksheet the current {@link Worksheet}
-     * @return List of Test Steps belonging to the scenario
+     * @return List of {@link TmsTestStep} belonging to the scenario
      */
     private static List<TmsTestStep> parseScenario(TmsTestCase scenario, Worksheet worksheet) {
         int lastCommandRow = worksheet.findLastDataRow(ADDR_COMMAND_START);
@@ -113,7 +130,7 @@ public class ReadScript {
 
             // detect space only activity name
             if (StringUtils.isNotEmpty(activity) && StringUtils.isAllBlank(activity)) {
-                System.err.println(errorPrefix + "Found invalid, space-only activity name");
+                ConsoleUtils.error(errorPrefix + "Found invalid, space-only activity name");
                 System.exit(-1);
             }
 
@@ -126,13 +143,13 @@ public class ReadScript {
             boolean hasActivity = StringUtils.isNotBlank(activity);
             if (currentActivity == null && !hasActivity) {
                 // first row must define test case (hence at least 1 test case is required)
-                System.err.println(errorPrefix + "Invalid format; First row must contain valid activity name");
+                ConsoleUtils.error(errorPrefix + "Invalid format; First row must contain valid activity name");
                 System.exit(-1);
             }
             if (hasActivity) {
                 if (testCases.contains(activity)) {
                     // found duplicate activity name!
-                    System.err.println(errorPrefix + "Found duplicate activity name '" + activity + "'");
+                    ConsoleUtils.error(errorPrefix + "Found duplicate activity name '" + activity + "'");
                     System.exit(-1);
                 }
                 testCases.add(activity);

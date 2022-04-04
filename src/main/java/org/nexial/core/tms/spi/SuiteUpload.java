@@ -25,11 +25,12 @@ import java.util.Map;
 import org.json.JSONObject;
 import org.nexial.core.tms.model.TmsSuite;
 import org.nexial.core.tms.model.TmsTestCase;
+import org.nexial.core.utils.ConsoleUtils;
 
 import static org.nexial.core.tms.TmsConst.ID;
 
 /**
- * Create a new suite (fresh import) for the nexial test file passed in as argument
+ * Create a new suite (fresh import) for the nexial test file passed in as an argument.
  */
 public class SuiteUpload {
 
@@ -38,8 +39,9 @@ public class SuiteUpload {
     private final String testPath;
     private final TMSOperation tms;
 
-    public SuiteUpload(String projectId, String suiteName, String testPath) {
-        tms = new TmsFactory().getTmsInstance(projectId);
+    public SuiteUpload(String suiteName, String testPath, TMSOperation tms) {
+//        tms = new TmsFactory().getTmsInstance(projectId);
+        this.tms = tms;
         this.suiteName = suiteName;
         this.testPath = testPath;
     }
@@ -47,7 +49,7 @@ public class SuiteUpload {
     public Map<Integer, Map<String, String>> getTestCaseToStep() { return testCaseToStep; }
 
     /**
-     * Create a new suite for the Nexial script file passed in
+     * Create a new suite for the Nexial script file passed in as an argument.
      *
      * @param testCases List of valid {@link TmsTestCase} instances for each scenario inside the script
      * @return TmsSuite object containing details of the newly created suite
@@ -55,7 +57,7 @@ public class SuiteUpload {
     protected TmsSuite uploadScript(List<TmsTestCase> testCases) {
         JSONObject createSuiteResponse = tms.createSuite(suiteName, testPath);
         String suiteId = createSuiteResponse.get(ID).toString();
-        System.out.println("Test suite created with id: " + suiteId);
+        ConsoleUtils.log("Test suite created with id: " + suiteId);
         JSONObject addSectionResponse = tms.addSection(suiteName, suiteId);
         Map<String, String> testCaseToScenario = tms.addCases(addSectionResponse.get(ID).toString(), testCases);
         return new TmsSuite(suiteName, suiteId, testCaseToScenario, tms.getSuiteURL(createSuiteResponse));
@@ -64,9 +66,9 @@ public class SuiteUpload {
     /**
      * Create a new suite for the plan file passed in
      *
-     * @param testCasesToPlanStep {@link Map} of {@link TmsTestCase} instance representing the scenarios specified in
-     *                            each plan step
-     * @return TmsSuite object containing details of the newly created suite
+     * @param testCasesToPlanStep {@link Map} of {@link TmsTestCase} instance representing the scenarios
+     *        specified in each plan step
+     * @return {@link TmsSuite} object containing details of the newly created suite
      */
     protected TmsSuite uploadPlan(LinkedHashMap<Integer, List<TmsTestCase>> testCasesToPlanStep) {
         try {
@@ -83,10 +85,9 @@ public class SuiteUpload {
 
             return new TmsSuite(suiteName, suiteId, newTestCaseResponse, tms.getSuiteURL(createSuiteResponse));
         } catch (Exception e) {
-            System.out.println("Unable to upload complete suite due to " + e.getMessage());
+            ConsoleUtils.error("Unable to upload complete suite due to " + e.getMessage());
             System.exit(-1);
         }
         return null;
     }
-
 }

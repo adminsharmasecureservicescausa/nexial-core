@@ -33,6 +33,7 @@ import org.nexial.core.tms.model.TmsTestCase;
 import org.nexial.core.tms.spi.jira.JiraOperations;
 import org.nexial.core.tms.tools.CloseTestRun;
 import org.nexial.core.tms.tools.TmsImporter;
+import org.nexial.core.utils.ConsoleUtils;
 
 import static org.nexial.core.tms.TmsConst.*;
 import static org.nexial.core.tms.spi.TmsProcessor.getTestCaseFromJsonPlan;
@@ -46,69 +47,72 @@ public class SuiteUpdate {
     private final TestFile file;
     private final String testPath;
     private final String suiteId;
-    // todo check for this variable
     private String sectionId;
     private Map<Integer, Map<String, String>> testCaseToStep;
     private final TMSOperation tms;
 
-    public SuiteUpdate(String projectId, String suiteName, TestFile file, String testPath) {
+    public SuiteUpdate(String suiteName, TestFile file, String testPath, TMSOperation tms) {
         this.suiteName = suiteName;
         this.file = file;
         this.testPath = testPath;
+        this.tms = tms;
         suiteId = file.getSuiteId();
-        tms = new TmsFactory().getTmsInstance(projectId);
     }
 
-    public Map<Integer, Map<String, String>> getTestCaseToStep() {
-        return testCaseToStep;
-    }
+    public Map<Integer, Map<String, String>> getTestCaseToStep() { return testCaseToStep; }
 
-    public boolean isUpdated() {return isUpdated;}
+    public boolean isUpdated() { return isUpdated; }
 
     /**
      * Checks if suite id specified has any active test runs associated with it and prompts the user with options as to
-     * update the suite of not.
+     * close active runs if any and update the suite or not.
      *
      * @return true if the user opts for an update, otherwise return false
      */
     protected boolean shouldUpdateSuite() {
         try {
             JSONArray existingRuns = tms.getExistingActiveRuns(suiteId);
-            if (existingRuns == null || existingRuns.length() == 0) {
-                return true;
-            } else { /*prompt the user. if the user chooses to close existing runs, call close runs method*/
-                System.out.println("You have unclosed test runs for the suite id " + suiteId +
-                                   ". Proceeding with the update might affect your existing runs. " +
-                                   "Please select an option to proceed");
-                int choice;
-                if (TmsImporter.INSTANCE.getClosePreviousRun()) {
-                    choice = 2;
-                    System.out.println("Closing test runs for " + suiteId);
-                } else {
-                    System.out.println("1.\tProceed with the update.\n" +
-                                       "2.\tClose existing runs and then continue with the update.\n" +
-                                       "3.\tExit the process.");
-                    Scanner scan = new Scanner(System.in);
-                    choice = scan.nextInt();
-                }
-
-                switch (choice) {
-                    case 1:
-                        return true;
-                    case 2:
-                        new CloseTestRun().closeActiveRuns(suiteId, tms.getProjectId());
-                        return true;
-                    default:
-                        return false;
-                }
+            if (existingRuns == null || existingRuns.length() == 0) { return true; }
+            /* prompt the user if the user chooses to close existing runs, call close runs method */
+            ConsoleUtils.log("You have unclosed test runs for the suite id " + suiteId +
+                               ". Proceeding with the update might affect your existing runs. " +
+                               "Please select an option to proceed");
+            int choice;
+            if (TmsImporter.INSTANCE.getClosePreviousRun()) {
+                choice = 2;
+                ConsoleUtils.log("Closing test runs for " + suiteId);
+            } else {
+                ConsoleUtils.log("1.\tProceed with the update.\n" +
+                                   "2.\tClose existing runs and then continue with the update.\n" +
+                                   "3.\tExit the process.");
+                Scanner scan = new Scanner(System.in);
+                choice = scan.nextInt();
             }
+
+            switch (choice) {
+                case 1:
+                    ConsoleUtils.log("Continue updating testcases without closing corresponding test runs.");
+                    return true;
+                case 2:
+                    new CloseTestRun().closeActiveRuns(suiteId, tms.getProjectId());
+                    ConsoleUtils.log("Closed corresponding test runs and continue updating testcases.");
+                    return true;
+                default:
+                    ConsoleUtils.log("Exiting updating operation on the test suite.");
+                    return false;
+            }
+
+        } catch (NumberFormatException e) {
+            ConsoleUtils.error("Only choice input supported is between numbers 1 and 3.");
+            return false;
         } catch (Exception e) {
-            throw new RuntimeException("An error occurred during suite update: " + e.getMessage());
+            ConsoleUtils.error("An error occurred during suite update: " + e.getMessage());
+            return false;
         }
     }
 
     /**
-     * Update the suite corresponding to the script
+     * Update the suite corresponding to the script.
      *
      * @param testCases the {@link TmsTestCase} instances for the scenarios in the script file
      * @return TmsSuite object containing suite details
@@ -116,7 +120,7 @@ public class SuiteUpdate {
     protected TmsSuite scriptSuiteUpdate(List<TmsTestCase> testCases) {
         // firstly update description of suite
         tms.updateSuite(suiteId, testPath);
-        System.out.println("Test suite description is updated for id " + suiteId);
+        ConsoleUtils.log("Updated test suite description for suite: " + suiteId);
         List<Scenario> existingScenarios = file.getScenarios();
         Map<String, String> caseToScenario = updateExistingScenarios(testCases, existingScenarios);
 
@@ -130,7 +134,7 @@ public class SuiteUpdate {
     }
 
     /**
-     * Update the suite corresponding to the plan
+     * Update the suite corresponding to the plan.
      *
      * @param testCasesToPlanStep the {@link TmsTestCase} instances for the scenarios associated with each plan step
      * @return TmsSuite object containing suite details
@@ -169,29 +173,40 @@ public class SuiteUpdate {
     }
 
     /**
-     * Add results to imported testcases
+     * Add results to already imported testcases
      *
      * @param summary the {@link ExecutionSummary} of execution from detailed json file
      * @param isScript {@link Boolean} to check for script or plan execution
      */
     protected void addResults(ExecutionSummary summary, boolean isScript) {
-        // added Jira check because
+        // added Jira check
         if (!(tms instanceof JiraOperations)) {
-            System.out.println("Unable to update results for TMS tools other than JIRA");
+            ConsoleUtils.error("Unable to update results for TMS tools other than JIRA. Exiting...");
             System.exit(-1);
         }
-
+        if(file == null || StringUtils.isEmpty(file.getSuiteUrl())) {
+            ConsoleUtils.error("Unable to update the result as test script/plan import data is not available or " +
+                    "suiteUrl is empty. Exiting...");
+            System.exit(-1);
+        }
         tms.addResults(summary, suiteId, getScenarioIds(isScript), file.getSuiteUrl());
     }
 
     /**
-     * Get all scenarioIds corresponding to suite file {@link TestFile}
+     * Get all testcase ids corresponding to suite file {@link TestFile}
      *
      * @param isScript {@link Boolean} to check for script or plan execution
+     *
+     * @return {@link List} of all testcase ids imported till now
      */
     protected List<String> getScenarioIds(boolean isScript) {
-        if(!isScript) {
-            List<String> scenarioIds = new ArrayList<>();
+        List<String> scenarioIds = new ArrayList<>();
+        if (isScript) {
+            // For script file
+            return Objects.requireNonNull(file.getScenarios())
+                    .stream().map(Scenario::getTestCaseId).collect(Collectors.toList());
+        } else {
+            // for plan file
             List<TestFile> planSteps = file.getPlanSteps();
             if (planSteps == null || planSteps.size() == 0) { return scenarioIds; }
             planSteps.forEach(file -> {
@@ -199,18 +214,16 @@ public class SuiteUpdate {
                 if (CollectionUtils.isEmpty(scenarios)) { return; }
                 scenarios.forEach(scenario -> scenarioIds.add(scenario.getTestCaseId()));
             });
-            return scenarioIds;
         }
-        return Objects.requireNonNull(file.getScenarios()).stream().
-                      map(Scenario::getTestCaseId).collect(Collectors.toList());
+        return scenarioIds;
     }
 
     /**
-     * Update the test cases associated with the specified scenario names with the updated data inside the scenarios
+     * Update the test cases associated with the specified scenario names with the updated data inside the scenarios.
      *
      * @param testCases         List of possible test cases for each scenario inside the script file passed in as argument
      * @param existingTestCases List if test cases already existing inside TMS
-     * @return Map of test case ids to test case names after updation
+     * @return Map of test case ids to test case names after updating
      */
     private Map<String, String> updateExistingScenarios(List<TmsTestCase> testCases,
                                                         List<Scenario> existingTestCases) {
@@ -220,16 +233,17 @@ public class SuiteUpdate {
         Map<String, String> updateCaseResponses = new HashMap<>();
         // specified scenarios not found
         if (CollectionUtils.isEmpty(testCases)) {
-            System.err.println("There are no scenarios specified exist in the given script.");
+            ConsoleUtils.error("There are no scenarios specified exist in the given script.");
             return updateCaseResponses;
         }
 
         for (TmsTestCase testCase : testCases) {
             for (Scenario existingTests : existingTestCases) {
-                if (StringUtils.equals(existingTests.getTestCase(), testCase.getTestCaseName())) {
+                String testCase1 = existingTests.getTestCase();
+                if (StringUtils.equals(testCase1, testCase.getTestCaseName())) {
                     if (StringUtils.equals(testCase.getCache(), cache.get(
-                        StringUtils.substringBeforeLast(existingTests.getTestCase(), "/")))) {
-                        updateCaseResponses.put(existingTests.getTestCase(), existingTests.getTestCaseId());
+                            StringUtils.substringBeforeLast(testCase1, "/")))) {
+                        updateCaseResponses.put(testCase1, existingTests.getTestCaseId());
                     } else {
                         Map<String, String> response = tms.updateCase(existingTests.getTestCaseId(), testCase, false);
                         updateCaseResponses.putAll(response);
@@ -244,7 +258,7 @@ public class SuiteUpdate {
     }
 
     /**
-     * Updates the suite associated with the suite id specified
+     * Add or delete testcase from the suite associated with the suite id specified.
      *
      * @param testCases         List of TestCases for the file currently under processing
      * @param existingTestCases the test cases already existing inside TMS
@@ -264,7 +278,7 @@ public class SuiteUpdate {
 
     /**
      * Compare the test cases read from the file against test cases read from project meta json and
-     * Find if there are any test cases not mapped to a scenario and then delete them
+     * find if there are any test cases not mapped to a scenario and then delete them.
      *
      * @param testCases         the current test cases, each test case representing a scenario
      * @param existingTestCases the ids of test cases currently existing inside TMS
@@ -292,7 +306,7 @@ public class SuiteUpdate {
 
     /**
      * Compare the test cases read from the file against test cases read from project meta json and
-     * Find if there are any scenarios that are not mapped to a test case and then add them
+     * find if there are any scenarios that are not mapped to a test case and then add them.
      *
      * @param testCases        the current test cases, each test case representing a scenario
      * @param existingTmsCases the test cases currently existing inside TMS
@@ -310,7 +324,7 @@ public class SuiteUpdate {
         if (CollectionUtils.isNotEmpty(testCasesToAdd)) {
             JSONArray sections = tms.getSections(suiteId);
             if (sections == null || CollectionUtils.size(sections) != 1) {
-                System.err.println("Exactly one section needs to be maintained inside a suite");
+                ConsoleUtils.error("Exactly one section needs to be maintained inside a suite.");
                 System.exit(-1);
             }
             JSONObject section = (JSONObject) sections.get(0);
@@ -322,7 +336,7 @@ public class SuiteUpdate {
     }
 
     /**
-     * Reorder the test cases in the suite according to the scenario order in the script file
+     * Reorder the test cases in the suite according to the scenario order in the script file.
      *
      * @param suite     Test suite details
      * @param testCases the {@link TmsTestCase} instances for the scenarios in the script file
@@ -342,9 +356,10 @@ public class SuiteUpdate {
     }
 
     /**
-     * Reorder the test cases in the suite according to the scenario order in the script file
+     * Reorder the test cases in the suite for a plan file according to the plan step and scenario order
      *
      * @param scenarioNamesToStep the scenario names specified in the subplan for each plan step
+     * @return {@link Map} of testcase name to the testcase id
      */
     private Map<String, String> reorderSuiteAfterPlanUpdate(LinkedHashMap<Integer, List<String>> scenarioNamesToStep) {
         List<TestcaseOrder> order = new ArrayList<>();
@@ -375,6 +390,15 @@ public class SuiteUpdate {
         return caseToScenario;
     }
 
+
+    /**
+     *  Update test plan testcase ids after updating scenarios from file
+     *
+     * @param testCaseToStep {@link Map} of plan step to test case
+     * @param row plan step row number
+     * @param testCase test case name to be updated
+     * @param testId test case id to be updated
+     */
     private void updateTestPlan(Map<Integer, Map<String, String>> testCaseToStep,
                                 int row, String testCase, String testId) {
         if (testCaseToStep.containsKey(row)) {
@@ -387,6 +411,13 @@ public class SuiteUpdate {
         }
     }
 
+    /**
+     * Retrieve list of the testcase to be updated by comparing with existing testcases imported to tms tool
+     *
+     * @param testCases {@link List} of the testcases to be updated
+     * @param existingTestCases {@link List} of the existing testcases imported till now
+     * @return {@link List} of {@link TmsTestCase} to be updated
+     */
     private List<TmsTestCase> tobeUpdatedTestCases(List<TmsTestCase> testCases, List<Scenario> existingTestCases) {
         List<TmsTestCase> cases = new ArrayList<>();
         existingTestCases.forEach(scenario ->
