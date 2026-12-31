@@ -45,6 +45,7 @@ import org.apache.http.impl.client.*;
 import org.apache.http.impl.conn.DefaultProxyRoutePlanner;
 import org.apache.http.impl.nio.client.HttpAsyncClientBuilder;
 import org.apache.http.protocol.HttpContext;
+import org.apache.http.util.EntityUtils;
 import org.nexial.commons.utils.DateUtility;
 import org.nexial.commons.utils.FileUtil;
 import org.nexial.commons.utils.RegexUtils;
@@ -57,20 +58,23 @@ import org.nexial.core.utils.ConsoleUtils;
 import org.nexial.core.utils.OutputFileUtils;
 import org.nexial.core.variable.Syspath;
 
-import java.io.*;
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import javax.validation.constraints.NotNull;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.MalformedURLException;
 import java.net.SocketException;
 import java.net.URL;
 import java.util.*;
-import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
-import javax.validation.constraints.NotNull;
 
 import static java.io.File.separator;
 import static org.apache.http.HttpHeaders.AUTHORIZATION;
-import static org.nexial.core.NexialConst.Data.TEXT_DELIM;
 import static org.nexial.core.NexialConst.DEF_CHARSET;
+import static org.nexial.core.NexialConst.Data.TEXT_DELIM;
 import static org.nexial.core.NexialConst.NL;
 import static org.nexial.core.NexialConst.Ws.*;
 import static org.nexial.core.SystemVariables.getDefault;
@@ -432,44 +436,57 @@ public class WebServiceClient {
         return client.execute(http);
     }
 
-    protected Response gatherResponseData(Request request, HttpResponse httpResponse, long ttfb)
-        throws IOException {
+    protected Response gatherResponseData(Request request, HttpResponse httpResponse, long ttfb) throws IOException {
         Response response = new Response();
         response.setTtfb(ttfb);
 
         StatusLine statusLine = httpResponse.getStatusLine();
-        response.setReturnCode(statusLine.getStatusCode());
+        int statusCode = statusLine.getStatusCode();
+        response.setReturnCode(statusCode);
         response.setStatusText(statusLine.getReasonPhrase());
 
         HttpEntity responseEntity = httpResponse.getEntity();
         if (request instanceof GetRequest && StringUtils.isNotBlank(((GetRequest) request).getPayloadLocation())) {
 
             // check for response code; only 2xx means we are downloading
-            if (statusLine.getStatusCode() >= 200 && statusLine.getStatusCode() < 300) {
-                String saveTo = ((GetRequest) request).getPayloadLocation();
-                log("Saving response payload to " + saveTo);
-                response.setContentLength(saveResponsePayload(responseEntity, saveTo));
-                response.setPayloadLocation(saveTo);
+            if (statusCode >= 200 && statusCode < 300) {
+                if (statusCode == 204) {
+                    log("Response status 204 received. No response payload expected.");
+                    response.setContentLength(0);
+                } else {
+                    String saveTo = ((GetRequest) request).getPayloadLocation();
+                    log("Saving response payload to " + saveTo);
+                    response.setContentLength(saveResponsePayload(responseEntity, saveTo));
+                    response.setPayloadLocation(saveTo);
+                }
             } else {
                 // status NOT in 2xx means failure
                 log("Unable to download due to " + statusLine);
                 throw new IOException(statusLine + "");
             }
+
         } else {
-            log("Saving response payload as raw bytes");
-            byte[] rawBody = harvestResponsePayload(responseEntity);
-            if (rawBody == null) {
+
+            if (statusCode == 204) {
+                log("Response status 204 received. No response payload expected.");
                 response.setRawBody(null);
                 response.setContentLength(0);
             } else {
-                long contentLength = Math.max(responseEntity.getContentLength(), rawBody.length);
-                response.setRawBody(rawBody);
-                response.setContentLength(contentLength);
+                log("Saving response payload as raw bytes");
+                byte[] rawBody = harvestResponsePayload(responseEntity);
+                if (rawBody == null) {
+                    response.setRawBody(null);
+                    response.setContentLength(0);
+                } else {
+                    long contentLength = Math.max(responseEntity.getContentLength(), rawBody.length);
+                    response.setRawBody(rawBody);
+                    response.setContentLength(contentLength);
+                }
             }
+
         }
 
         response.setHeaders(handleResponseHeaders(httpResponse));
-
         return response;
     }
 
@@ -484,8 +501,7 @@ public class WebServiceClient {
         int contentLength = 0;
         boolean requestWithBody = request instanceof PostRequest;
         if (requestWithBody) {
-            if (request instanceof PostMultipartRequest) {
-                PostMultipartRequest mpRequest = ((PostMultipartRequest) request);
+            if (request instanceof PostMultipartRequest mpRequest) {
 
                 HttpEntity mpEntity = mpRequest.getEntity();
                 Header contentType = mpEntity.getContentType();
@@ -880,8 +896,7 @@ public class WebServiceClient {
 
         InputStream responseBody = responseEntity.getContent();
         if (responseBody == null) { return null; }
-        if (responseBody.available() <= 0 && !responseEntity.isChunked()) { return null; }
-        return IOUtils.toByteArray(responseBody);
+        return EntityUtils.toString(responseEntity, DEF_CHARSET).getBytes();
     }
 
     protected long saveResponsePayload(HttpEntity responseEntity, String saveTo) throws IOException {

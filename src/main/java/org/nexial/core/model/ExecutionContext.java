@@ -907,7 +907,7 @@ public class ExecutionContext {
 
         // pre-first pass  ;-)
         // substitute crypt value
-        text = handleCryptValue(text);
+        if (!retainCrypt) { text = handleCryptValue(text); }
 
         // first pass: cycle through the dyn var
         text = handleFunction(text);
@@ -1097,6 +1097,9 @@ public class ExecutionContext {
             functionToken = StringUtils.replace(functionToken, TOKEN_DEFUNC_START, TOKEN_FUNCTION_START);
             functionToken = StringUtils.replace(functionToken, TOKEN_DEFUNC_END, TOKEN_FUNCTION_END);
             String value = invokeFunction(functionToken);
+
+            // prevent infinite loop
+            if (StringUtils.equals(text, value)) { return value; }
 
             // need to properly handle platform specific path... switch to use / or \ depending on the OS
             if (TextUtils.isBetween(functionToken, "syspath|", "|fullpath")) {
@@ -1480,9 +1483,6 @@ public class ExecutionContext {
         if (StringUtils.isNotBlank(config)) {
             // replace , with newline, except if comma is escaped.
             config = StringUtils.remove(config, "\r");
-            config = StringUtils.replace(config, "\\,", "!@#>>*<<#@!");
-            config = StringUtils.replace(config, ",", "\n");
-            config = StringUtils.replace(config, "!@#>>*<<#@!", ",");
             config = StringUtils.trim(config);
             configMap = TextUtils.toMap(config, "\n", "=");
         }
@@ -2193,6 +2193,9 @@ public class ExecutionContext {
 
         // DO NOT SET BROWSER TYPE TO SYSTEM PROPS, SINCE THIS WILL PREVENT ITERATION-LEVEL OVERRIDES
         // System.setProperty(SPREADSHEET_PROGRAM, spreadsheetProgram);
+
+        // system-wide impact, so this spot is as good as any...
+        System.setProperty(TARGET_DISPLAY, MapUtils.getString(data, TARGET_DISPLAY, getDefault(TARGET_DISPLAY)));
 
         ExecutionMailConfig.configure(this);
     }

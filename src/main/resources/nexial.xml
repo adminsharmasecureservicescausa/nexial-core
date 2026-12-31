@@ -331,7 +331,7 @@
     <entry key="ssh">
       <bean class="org.nexial.core.plugins.ssh.SshCommand"/>
     </entry>
-    <entry key="tn5250">
+    <entry key="tn.5250">
       <bean class="org.nexial.core.plugins.tn5250.Tn5250Command"/>
     </entry>
     <entry key="web">
@@ -457,6 +457,9 @@
     <!-- Disable the default browser check, do not prompt to set it as such -->
     <value>no-default-browser-check</value>
     <value>ignore-certificate-errors</value>
+    <value>ignore-urlfetcher-cert-requests</value>
+    <value>use-mock-keychain</value>
+    <value>disable-machine-cert-request</value>
     <value>disable-resize-lock</value>
     <value>disable-print-preview</value>
     <value>disable-breakpad</value>
@@ -642,9 +645,9 @@
         </entry>
         <entry key="mac">
           <list value-type="java.lang.String">
-            <value>/Applications/Firefox.app/Contents/MacOS/firefox-bin</value>
-            <value>${user.home}/Applications/Firefox.app/Contents/MacOS/firefox-bin</value>
-            <value>${user.home}/tools/Firefox.app/Contents/MacOS/firefox-bin</value>
+            <value>/Applications/Firefox.app/Contents/MacOS/firefox</value>
+            <value>${user.home}/Applications/Firefox.app/Contents/MacOS/firefox</value>
+            <value>${user.home}/tools/Firefox.app/Contents/MacOS/firefox</value>
           </list>
         </entry>
         <entry key="linux">
@@ -726,6 +729,17 @@
             }
           ]]></value>
     </entry>
+    <entry key="chromeembedded">
+      <value><![CDATA[
+            {
+                "home": "${user.home}/.nexial/chrome.embedded",
+                "baseName": "chromedriver",
+                "checkFrequency": 311040000000,
+                "checkFrequencyDescription": "Like, 10 years",
+                "checkUrlBase" : "https://chromedriver.storage.googleapis.com"
+            }
+          ]]></value>
+    </entry>
     <entry key="electron">
       <value><![CDATA[
             {
@@ -785,7 +799,7 @@
       <value><![CDATA[
             {
                 "home": "${user.home}/.nexial/crossbrowsertesting",
-                "baseName": "cbt_tunnels",
+                "baseName": "cbt_tunnel",
                 "checkFrequency": 2592000000,
                 "checkFrequencyDescription": "Every 1 month",
                 "checkUrlBase" : "https://api.github.com/repos/crossbrowsertesting/cbt-tunnel-nodejs/releases/latest"
@@ -809,6 +823,7 @@
     <entry key="nexial.generateReport" value="true"/>
     <entry key="nexial.screenRecorder" value="mp4"/>
     <entry key="nexial.browser.defaultWindowSize" value="1280x960"/>
+    <entry key="nexial.targetDisplay" value="0"/>
   </util:map>
 
   <!--

@@ -17,7 +17,6 @@
 
 package org.nexial.core.plugins.web;
 
-import com.google.gson.JsonObject;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.IterableUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -40,6 +39,7 @@ import org.nexial.core.model.TestStep;
 import org.nexial.core.plugins.CanLogExternally;
 import org.nexial.core.plugins.CanTakeScreenshot;
 import org.nexial.core.plugins.RequireBrowser;
+import org.nexial.core.plugins.base.AwtUtils;
 import org.nexial.core.plugins.base.BaseCommand;
 import org.nexial.core.plugins.base.ScreenshotUtils;
 import org.nexial.core.plugins.ws.Response;
@@ -62,13 +62,10 @@ import org.openqa.selenium.support.ui.ExpectedConditions;
 import org.openqa.selenium.support.ui.FluentWait;
 import org.openqa.selenium.support.ui.Select;
 import org.openqa.selenium.support.ui.WebDriverWait;
-import ru.yandex.qatools.ashot.AShot;
-import ru.yandex.qatools.ashot.Screenshot;
-import ru.yandex.qatools.ashot.coordinates.WebDriverCoordsProvider;
-import ru.yandex.qatools.ashot.shooting.ShootingStrategies;
 
+import com.google.gson.JsonObject;
 import java.awt.*;
-import java.awt.image.BufferedImage;
+import java.awt.image.*;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -80,8 +77,12 @@ import java.util.stream.Collectors;
 import javax.annotation.Nonnull;
 import javax.imageio.ImageIO;
 import javax.validation.constraints.NotNull;
+import ru.yandex.qatools.ashot.AShot;
+import ru.yandex.qatools.ashot.Screenshot;
+import ru.yandex.qatools.ashot.coordinates.WebDriverCoordsProvider;
+import ru.yandex.qatools.ashot.shooting.ShootingStrategies;
 
-import static java.awt.Image.SCALE_DEFAULT;
+import static java.awt.Image.*;
 import static java.io.File.separator;
 import static java.lang.Thread.sleep;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
@@ -102,6 +103,7 @@ import static org.openqa.selenium.Keys.TAB;
 import static org.openqa.selenium.Keys.*;
 
 public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLogExternally, RequireBrowser {
+    private static final String PREFIX_INDEX = "INDEX:";
     protected Browser browser;
     protected WebDriver driver;
     protected JavascriptExecutor jsExecutor;
@@ -119,7 +121,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
     protected UserStackAPI userStack;
     protected CssHelper css;
 
-    protected static enum AssertionType {
+    protected enum AssertionType {
         PRESENT, ABSENT, VISIBLE, HIDDEN, ENABLED, DISABLED
     }
 
@@ -156,9 +158,6 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
         locatorHelper = new LocatorHelper(this);
         css = new CssHelper(this);
 
-        long browserStabilityWaitMs = deriveBrowserStabilityWaitMs(context);
-        if (context.isVerbose()) { log("default browser stability wait time is " + browserStabilityWaitMs + " ms"); }
-
         // todo: consider this http://seleniumhq.github.io/selenium/docs/api/javascript/module/selenium-webdriver/lib/logging.html
         logToBrowser = !browser.isRunChrome() &&
                        context.getBooleanData(OPT_BROWSER_CONSOLE_LOG, getDefaultBool(OPT_BROWSER_CONSOLE_LOG));
@@ -168,7 +167,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
     @Override
     public void destroy() {
         super.destroy();
-        if (browser != null) { try { browser.shutdown(); } catch (Exception e) { } }
+        if (browser != null) { try { browser.shutdown(); } catch (Exception ignored) { } }
     }
 
     @Override
@@ -290,22 +289,39 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
     @NotNull
     public StepResult select(String locator, String text) {
         Select select = getSelectElement(locator);
+
+        List<WebElement> options = select.getOptions();
+        if (CollectionUtils.isEmpty(options)) {
+            return StepResult.fail("Unable select as no options found in select element '%s'", locator);
+        }
+
         if (StringUtils.equals(text, DROPDOWN_SELECT_ALL)) {
             if (!select.isMultiple()) { return StepResult.fail("Unable to multi-select from a single-select element"); }
 
-            List<WebElement> options = select.getOptions();
-            if (CollectionUtils.isEmpty(options)) {
-                return StepResult.fail("Unable to multi-select as no options found in select element '%s'", locator);
-            }
             options.forEach(option -> select.selectByVisibleText(option.getText()));
             return StepResult.success("selected all options from multi-select '%s'", locator);
-        } else {
+        }
+
+        if (StringUtils.startsWith(text, PREFIX_INDEX)) {
+            // select last OPTION?
+            int index = StringUtils.equals(text, PREFIX_INDEX + "last") ?
+                        options.size() - 1 :
+                        NumberUtils.toInt(StringUtils.substringAfter(text, PREFIX_INDEX), -1);
+            if (index == -1) { return StepResult.fail("Invalid index specified: " + text); }
+
             try {
-                select.selectByVisibleText(text);
-            } catch (NoSuchElementException e) {
-                return StepResult.fail("Specified text '%s' not found in select element '%s'", text, locator);
+                select.selectByIndex(index);
+                return StepResult.success("selected INDEX %s from '%s'", index, locator);
+            } catch (Exception e) {
+                return StepResult.fail("Specified INDEX %s not found in select element '%s'", index, locator);
             }
-            return StepResult.success("selected '" + text + "' from '" + locator + "'");
+        }
+
+        try {
+            select.selectByVisibleText(text);
+            return StepResult.success("selected text '%s' from '%s'", text, locator);
+        } catch (NoSuchElementException e) {
+            return StepResult.fail("Specified text '%s' not found in select element '%s'", text, locator);
         }
     }
 
@@ -443,7 +459,8 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
 
             // step 3: find dropdown item matching `optText`
             WebElement targetItem = findElements(optLocator)
-                .stream().filter(item -> TextUtils.polyMatch(item.getText(), optText, true)).findFirst().orElse(null);
+                                        .stream().filter(item -> TextUtils.polyMatch(item.getText(), optText, true))
+                                        .findFirst().orElse(null);
             if (targetItem == null) { return StepResult.fail("Unable to find a dropdown option '" + optText + "'"); }
 
             // step 4: click on matching item
@@ -560,22 +577,19 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
             try {
                 boolean matched;
                 switch (assertionType) {
-                    case PRESENT: {
+                    case PRESENT -> {
                         matched = assertElementPresent(locator).isSuccess();
                         message += (matched ? "" : "NOT ") + "found via '" + locator + "'";
-                        break;
                     }
-                    case VISIBLE: {
+                    case VISIBLE -> {
                         matched = isVisible(locator);
                         message += "is " + (matched ? "" : "NOT ") + "visible as '" + locator + "'";
-                        break;
                     }
-                    case ENABLED: {
+                    case ENABLED -> {
                         matched = isEnabled(locatorHelper.findBy(locator));
                         message += "is " + (matched ? "" : "NOT ") + "enabled as '" + locator + "'";
-                        break;
                     }
-                    default: {
+                    default -> {
                         throw new IllegalArgumentException("assertion " + assertionType.name() + " not implemented");
                     }
                 }
@@ -743,7 +757,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
 
         String prefix = "Element by locator '" + locator + "' ";
         if (!outcome) {
-            // perhaps the element is not available anyways... in this case, we'll treat it the same as being "hidden"
+            // perhaps the element is not available anyway... in this case, we'll treat it the same as being "hidden"
             ConsoleUtils.log("waitUntilHidden(): condition not met, checking if element exists...");
             if (!isElementPresent(locator)) {
                 ConsoleUtils.log("waitUntilHidden(): element '" + locator + "' not present; consider element hidden");
@@ -825,8 +839,11 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
         By by = locatorHelper.findBy(locator);
 
         boolean found = waitForCondition(maxWaitMs, driver ->
-            findElements(driver, by).stream().filter(item -> TextUtils.polyMatch(item.getText(), text, true))
-                                    .findFirst().orElse(null) != null);
+                                                        findElements(driver, by).stream()
+                                                                                .filter(item -> TextUtils.polyMatch(item.getText(),
+                                                                                                                    text,
+                                                                                                                    true))
+                                                                                .findFirst().orElse(null) != null);
         if (!found) {
             return StepResult.fail("No element matching to '%s' with text '%s' can be found", locator, text);
         } else {
@@ -996,7 +1013,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
     }
 
     public StepResult assertIECompatMode() {
-        //ie only functionality; not for chrome,ff,safari
+        // ie only functionality; not for chrome,ff,safari
         if (!browser.isRunIE()) { return StepResult.success("not applicable to non-IE browser"); }
         if (isIENativeMode()) {
             return StepResult.fail("EXPECTS IE Compatibility Mode, but browser runs at native mode found");
@@ -1006,7 +1023,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
     }
 
     public StepResult assertIENativeMode() {
-        //ie only functionality; not for chrome,ff,safari
+        // ie only functionality; not for chrome,ff,safari
         if (!browser.isRunIE()) { return StepResult.success("not applicable to non-IE browser"); }
         if (isIENativeMode()) {
             return StepResult.success("browser runs in native Mode");
@@ -1076,7 +1093,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
         String msgPrefix = "EXPECTED text '" + text + "' ";
 
         // selenium.isTextPresent() isn't cutting it when text contains spaces or line breaks.
-        //if (selenium.isTextPresent(text)) { }
+        // if (selenium.isTextPresent(text)) { }
 
         // text might contain single quote; hence use resolveContainLabelXpath()
         StepResult result = assertElementPresent(LocatorHelper.resolveContainLabelXpath(text));
@@ -1125,8 +1142,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
 
         if (alsoScrollTo) {
             WebElement scrollTarget = matches.get(atLeast - 1);
-            if (scrollTarget instanceof Locatable) {
-                Locatable target = (Locatable) scrollTarget;
+            if (scrollTarget instanceof Locatable target) {
                 if (!scrollTo(target)) {
                     log("At least " + minMatch + " matches of text '" + text + "' was found, but scrolling to the " +
                         "last expected element was not possible due to its lack of page coordinates");
@@ -1472,18 +1488,18 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
         String initialWinHandle = browser.getInitialWinHandle();
 
         try {
-            //get all window handles available
+            // get all window handles available
             for (String popUpHandle : driver.getWindowHandles()) {
                 wait("750");
                 if (!popUpHandle.equals(initialWinHandle)) {
-                    //switch driver to popup handle
+                    // switch driver to popup handle
                     driver.switchTo().window(popUpHandle);
                 }
             }
 
-            //take care of invalid cert error message; call method
+            // take care of invalid cert error message; call method
             dismissInvalidCert();
-            //switch back to parent window
+            // switch back to parent window
             driver.switchTo().window(initialWinHandle);
             waitForBrowserStability(1000);
             waitForTitle(parentTitle);
@@ -1541,11 +1557,6 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
             }
             return StepResult.success("browser window maximized");
         } catch (WebDriverException e) {
-            // fail safe..
-            // Toolkit toolkit = Toolkit.getDefaultToolkit();
-            // int screenWidth = (int) toolkit.getScreenSize().getWidth();
-            // int screenHeight = (int) toolkit.getScreenSize().getHeight();
-            // driver.manage().window().setSize(new Dimension(screenWidth, screenHeight));
             return StepResult.fail("Unable to maximize window: " + e.getMessage() +
                                    ".  Consider running browser in non-incognito mode");
         }
@@ -1581,7 +1592,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
         int posX = NumberUtils.toInt(x);
         int posY = NumberUtils.toInt(y);
         // dimension unit is point (or px)
-        window.setPosition(new Point(posX, posY));
+        window.setPosition(AwtUtils.relativeToTargetDisplay(new Point(posX, posY)));
 
         return StepResult.success("current browser window moved to position (%s, %s)", x, y);
     }
@@ -1772,7 +1783,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
         requiresPositiveNumber(waitMs, "waitMs must be a positive integer", waitMs);
 
         // wait time removed since in a multi-window scenario, the last (main) window might no yet selected.
-        //waitForBrowserStability(context.getPollWaitMs());
+        // waitForBrowserStability(context.getPollWaitMs());
 
         return trySelectWindow(winId, waitMs);
     }
@@ -1795,30 +1806,31 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
         int winIndex = NumberUtils.toInt(winId);
 
         Boolean found = newFluentWait(waitMsLong)
-            .withMessage("window/tab of " + (useIndex ? "index " + winIndex : "ID " + winIndex))
-            .until(driver -> {
-                Set<String> handles = driver.getWindowHandles();
-                if (CollectionUtils.isEmpty(handles)) { return false; }
+                            .withMessage("window/tab of " + (useIndex ? "index " + winIndex : "ID " + winIndex))
+                            .until(driver -> {
+                                Set<String> handles = driver.getWindowHandles();
+                                if (CollectionUtils.isEmpty(handles)) { return false; }
 
-                if (useIndex) {
-                    if (handles.size() > winIndex) {
-                        String handle = IterableUtils.get(handles, winIndex);
-                        driver.switchTo().window(handle);
-                        return true;
-                    } else {
-                        return false;
-                    }
-                } else {
-                    String handle =
-                        handles.stream().filter(id -> StringUtils.equals(winId, id)).findFirst().orElse(null);
-                    if (StringUtils.isBlank(handle)) {
-                        driver.switchTo().window(winId);
-                        return true;
-                    } else {
-                        return false;
-                    }
-                }
-            });
+                                if (useIndex) {
+                                    if (handles.size() > winIndex) {
+                                        String handle = IterableUtils.get(handles, winIndex);
+                                        driver.switchTo().window(handle);
+                                        return true;
+                                    } else {
+                                        return false;
+                                    }
+                                } else {
+                                    String handle =
+                                        handles.stream().filter(id -> StringUtils.equals(winId, id)).findFirst().orElse(
+                                            null);
+                                    if (StringUtils.isBlank(handle)) {
+                                        driver.switchTo().window(winId);
+                                        return true;
+                                    } else {
+                                        return false;
+                                    }
+                                }
+                            });
 
         if (found) {
             return StepResult.success("waited for popup window '5s'", winId);
@@ -1883,7 +1895,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
                 // available (aka NoSuchElementException or StaleElementException)
                 // ignore this... move on.
                 ConsoleUtils.log("Unable to reference element (" + locator + "), possibly due to page loading...");
-                if (waitForElementPresent(locator, getPollWaitMs() + "").failed()) {
+                if (waitForElementPresent(locator, String.valueOf(getPollWaitMs())).failed()) {
                     error("[WARN] Web element '" + locator + "' no longer available after its value is cleared");
                 } else {
                     // do what we came here for...
@@ -1946,7 +1958,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
         File f = new File(file);
         if (!f.isFile() || !f.canRead()) { return StepResult.fail("specified file '" + file + "' is not readable"); }
 
-        //driver.setFileDetector(new LocalFileDetector());
+        // driver.setFileDetector(new LocalFileDetector());
         WebElement upload = findElement(fieldLocator);
         if (upload == null) { return StepResult.fail("expected locator '" + fieldLocator + "' NOT FOUND"); }
 
@@ -2051,7 +2063,6 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
 
         String javascript;
         try {
-            // javascript = OutputFileUtils.resolveContent(script, context, false, true);
             javascript = new OutputResolver(script, context, false, true).getContent();
         } catch (Throwable e) {
             // can't resolve content... then we'll leave it be
@@ -2076,6 +2087,36 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
         if (retVal != null) { context.setData(var, retVal); }
 
         return StepResult.success("script executed");
+    }
+
+    public StepResult toast(String message, String duration, String darkMode) {
+        requiresNotBlank(message, "Invalid message", message);
+        requiresPositiveNumber(duration, "Invalid duration", duration);
+
+        int durationNum = NumberUtils.createInteger(duration);
+        if (durationNum < 250) { return StepResult.fail("duration must be greater than 250 (0.25 second)"); }
+
+        boolean isDark = BooleanUtils.toBoolean(darkMode);
+
+        ensureReady();
+
+        try {
+            String isNexialToastInstalled = JsLib.isNexialToastInstalled(isDark);
+            if (!BooleanUtils.toBoolean(Objects.toString(jsExecutor.executeScript(isNexialToastInstalled)))) {
+                jsExecutor.executeScript(JsLib.installNexialToast(isDark));
+            }
+
+            jsExecutor.executeScript(JsLib.toast(isDark), message, duration);
+        } catch (UnhandledAlertException e) {
+            if (browser.isRunSafari()) {
+                // it's ok... safari's been known to barf at JS... let's try to move on...
+                ConsoleUtils.error("UnhandledAlertException when executing JavaScript with Safari, might be ok...");
+            } else {
+                throw e;
+            }
+        }
+
+        return StepResult.success("toast displayed with message " + message);
     }
 
     /**
@@ -2197,8 +2238,8 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
             log("using full screen capturing approach with scroll timeout " + timeout + "...");
 
             Screenshot screenshot = new AShot()
-                .shootingStrategy(ShootingStrategies.viewportPasting(timeout))
-                .takeScreenshot(driver);
+                                        .shootingStrategy(ShootingStrategies.viewportPasting(timeout))
+                                        .takeScreenshot(driver);
             try {
                 boolean screenshotTaken = ImageIO.write(screenshot.getImage(), "PNG", screenshotFile);
                 if (screenshotTaken) {
@@ -2253,7 +2294,11 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
     }
 
     @Override
-    public boolean readyToTakeScreenshot() { return browser != null && driver != null; }
+    public boolean readyToTakeScreenshot() {
+        return context != null && context.getBooleanData(BROWSER_OPENED) &&
+               driver != null &&
+               browser != null && browser.initialWinHandle != null;
+    }
 
     /**
      * use UserStack API to save browser info/version as data variable
@@ -2316,7 +2361,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
         // give it time to settle down
         // BUT only for the last window
         if (lastWindow) {
-            wait(context.getIntConfig(getTarget(), getProfile(), BROWSER_POST_CLOSE_WAIT) + "");
+            wait(String.valueOf(context.getIntConfig(getTarget(), getProfile(), BROWSER_POST_CLOSE_WAIT)));
             return closeAll();
         }
 
@@ -2325,7 +2370,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
         Stack<String> lastWinHandles = browser.getLastWinHandles();
         if (CollectionUtils.isNotEmpty(lastWinHandles)) {
             try {
-                //do not pop if there's only 1 win handle left (that's the initial win handle).
+                // do not pop if there's only 1 win handle left (that's the initial win handle).
                 String handle = lastWinHandles.size() == 1 ? lastWinHandles.peek() : lastWinHandles.pop();
                 ConsoleUtils.log("focus returns to previous window '" + handle + "'");
                 driver = driver.switchTo().window(handle);
@@ -2350,9 +2395,9 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
     public StepResult mouseOver(String locator) {
         new Actions(driver).moveToElement(toElement(locator)).build().perform();
 
-        //selenium.fireEvent(locator, "focus");
+        // selenium.fireEvent(locator, "focus");
         // work as of 2.26.0
-        //selenium.mouseOver(locator);
+        // selenium.mouseOver(locator);
 
         return StepResult.success("mouse-over on '" + locator + "'");
     }
@@ -2677,7 +2722,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
 
     protected void nativeMaximizeScreen(Window window) {
         java.awt.Dimension screenSize = Toolkit.getDefaultToolkit().getScreenSize();
-        window.setPosition(new Point(0, 0));
+        window.setPosition(AwtUtils.relativeToTargetDisplay(new Point(0, 0)));
         window.setSize(new Dimension((int) screenSize.getWidth(), (int) screenSize.getHeight()));
     }
 
@@ -2794,9 +2839,9 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
         ensureReady();
         jsExecutor.executeScript(JsLib.mouseOut(), toElement(locator));
 
-        //selenium.fireEvent(locator, "blur");
+        // selenium.fireEvent(locator, "blur");
         // work as of 2.26.0
-        //selenium.mouseOut(locator);
+        // selenium.mouseOut(locator);
         return StepResult.success("mouse-out on '" + locator + "'");
     }
 
@@ -3066,7 +3111,7 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
 
     protected void initWebDriver() {
         // todo: revisit to handle proxy
-        //if (context.getBooleanData(OPT_PROXY_ENABLE, false)) {
+        // if (context.getBooleanData(OPT_PROXY_ENABLE, false)) {
         //	ProxyHandler proxy = new ProxyHandler();
         //	proxy.setContext(this);
         //	proxy.startProxy();
@@ -3312,7 +3357,15 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
         }
 
         if (!context.getBooleanConfig(getTarget(), getProfile(), ENFORCE_PAGE_SOURCE_STABILITY) && !forceWait) {
-            return false;
+            int loadWaitMs = context.getIntConfig("web", profile, WEB_PAGE_LOAD_WAIT_MS);
+            boolean pageLoaded = new WebDriverWait(driver, loadWaitMs).withMessage("is browser load complete")
+                                                                      .until(driver -> isBrowserLoadComplete());
+            if (!pageLoaded) {
+                ConsoleUtils.error("page not ready within specified wait time " + loadWaitMs + "ms");
+                return false;
+            } else {
+                return true;
+            }
         }
 
         // force at least 1 compare
@@ -3655,7 +3708,8 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
             log("element '" + locator + "' not found, hence considered as 'NOT VISIBLE'");
             return false;
         }
-        return element.isDisplayed();
+
+        return isElementVisible(element);
     }
 
     protected void focus(WebElement element) {
@@ -3697,7 +3751,16 @@ public class WebCommand extends BaseCommand implements CanTakeScreenshot, CanLog
     }
 
     private boolean isElementVisible(WebElement element) {
-        return element != null && element.isDisplayed() && isTrue(jsExecutor.executeScript(JsLib.isVisible(), element));
+        if (element == null) { return false; }
+
+        boolean isDisplayed = isTrue(jsExecutor.executeScript(JsLib.isVisible(), element));
+        return isRadioOrCheckbox(element) ? isDisplayed : element.isDisplayed() && isDisplayed;
+    }
+
+    private boolean isRadioOrCheckbox(WebElement element) {
+        if (element == null) { return false; }
+        if (!StringUtils.equalsIgnoreCase(element.getTagName(), "input")) { return false; }
+        return StringUtils.equalsAnyIgnoreCase(element.getAttribute("type"), "checkbox", "radio");
     }
 
     protected StepResult saveTextSubstring(String var, String locator, String delimStart, String delimEnd) {

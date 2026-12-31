@@ -34,12 +34,14 @@ import org.nexial.core.ShutdownAdvisor;
 import org.nexial.core.model.ExecutionContext;
 import org.nexial.core.plugins.CanTakeScreenshot;
 import org.nexial.core.plugins.ForcefulTerminate;
+import org.nexial.core.plugins.base.AwtUtils;
 import org.nexial.core.plugins.browserstack.BrowserStackHelper;
 import org.nexial.core.plugins.external.ExternalCommand;
 import org.nexial.core.spi.NexialExecutionEvent;
 import org.nexial.core.spi.NexialListenerFactory;
 import org.nexial.core.utils.ConsoleUtils;
 import org.openqa.selenium.*;
+import org.openqa.selenium.WebDriver.Window;
 import org.openqa.selenium.chrome.ChromeDriver;
 import org.openqa.selenium.chrome.ChromeDriverService;
 import org.openqa.selenium.chrome.ChromeDriverService.Builder;
@@ -52,6 +54,7 @@ import org.openqa.selenium.firefox.FirefoxProfile;
 import org.openqa.selenium.html5.Location;
 import org.openqa.selenium.ie.InternetExplorerDriver;
 import org.openqa.selenium.ie.InternetExplorerOptions;
+import org.openqa.selenium.net.PortProber;
 import org.openqa.selenium.remote.DesiredCapabilities;
 import org.openqa.selenium.safari.SafariDriver;
 import org.openqa.selenium.safari.SafariOptions;
@@ -115,7 +118,7 @@ public class Browser implements ForcefulTerminate {
     protected List<String> firefoxBinArgs;
 
     protected String initialWinHandle;
-    protected Stack<String> lastWinHandles = new Stack<String>() {
+    protected Stack<String> lastWinHandles = new Stack<>() {
         @Override
         public synchronized void addElement(String obj) { if (!contains(obj)) { super.addElement(obj); } }
 
@@ -138,7 +141,7 @@ public class Browser implements ForcefulTerminate {
     protected CrossBrowserTestingHelper cbtHelper;
 
     protected boolean shutdownStarted;
-    
+
     protected Map<String, List<String>> chromeBinLocations;
     protected Map<String, List<String>> firefoxBinLocations;
     protected Map<String, List<String>> edgeBinLocations;
@@ -445,22 +448,21 @@ public class Browser implements ForcefulTerminate {
         if (!isRunFireFox() && !isRunFirefoxHeadless() && !(driver instanceof FirefoxDriver)) {
             // close before quite doesn't seem to work for firefox driver or electron app
             log("Close the current window...");
-            try { driver.close(); } catch (Throwable e) { }
+            try { driver.close(); } catch (Throwable ignored) { }
         }
 
         try {
             log("Quit this driver, closing every associated window.");
             driver.quit();
             Thread.sleep(1000);
-        } catch (Throwable e) {
-            error("Error occurred while shutting down webdriver - " + ExceptionUtils.getRootCauseMessage(e));
+        } catch (Throwable ignored) {
         } finally {
             driver = null;
         }
     }
 
     protected String updateWinHandle() {
-        try { initialWinHandle = driver.getWindowHandle(); } catch (WebDriverException e) { }
+        try { initialWinHandle = driver.getWindowHandle(); } catch (WebDriverException ignored) { }
         resyncWinHandles();
         return initialWinHandle;
     }
@@ -574,9 +576,6 @@ public class Browser implements ForcefulTerminate {
         log("enabling chrome remote port: %s", port);
         options.addArguments("--remote-debugging-port=" + port);
 
-        // options.addArguments("--auto-open-devtools-for-tabs"); // open devtools
-        // options.addArguments("--headless");
-
         Builder cdsBuilder = new Builder();
         if (context.getBooleanData(ELECTRON_LOG_ENABLED, getDefaultBool(ELECTRON_LOG_ENABLED))) {
             // determine chrome log file
@@ -621,20 +620,30 @@ public class Browser implements ForcefulTerminate {
         }
         options.addArguments(configurableOptions);
 
+        // option to change browser language
+        String browserLang = context.hasConfig("web", profile, BROWSER_LANG) ?
+                             context.getStringConfig("web", profile, BROWSER_LANG) :
+                             context.getStringData(BROWSER_LANG);
+        if (StringUtils.isNotEmpty(browserLang)) { options.addArguments("--lang=" + browserLang); }
+
         boolean enableGeoLocation = context.getBooleanConfig("web", profile, GEOLOCATION);
         addChromeExperimentalOptions(options,
                                      enableGeoLocation,
                                      context.getBooleanConfig("web", profile, OPT_DOWNLOAD_PDF),
-                                     resolveDownloadTo(context));
+                                     resolveDownloadTo(context),
+                                     browserLang);
 
         handleChromeProfile(options);
 
-        String chromeRemotePort = context.getStringConfig("web", profile, CHROME_REMOTE_PORT);
-        if (NumberUtils.isDigits(chromeRemotePort)) {
-            int port = NumberUtils.toInt(chromeRemotePort);
-            log("enabling chrome remote port: %s", port);
-            options.addArguments("--remote-debugging-port=" + port);
+        int remotePort = -1;
+        if (StringUtils.equals(profile, CMD_PROFILE_DEFAULT)) {
+            String chromeRemotePort = context.getStringConfig("web", profile, CHROME_REMOTE_PORT);
+            if (NumberUtils.isDigits(chromeRemotePort)) { remotePort = NumberUtils.toInt(chromeRemotePort); }
         }
+
+        if (remotePort < 0) { remotePort = PortProber.findFreePort(); }
+        log("enabling chrome remote port: %s", remotePort);
+        options.addArguments("--remote-debugging-port=" + remotePort);
 
         String binaryLocation = resolveBinLocation();
         if (StringUtils.isNotBlank(binaryLocation)) { options.setBinary(binaryLocation); }
@@ -722,8 +731,6 @@ public class Browser implements ForcefulTerminate {
             double latitude = context.getDoubleConfig("web", profile, GEO_LATITUDE);
             if (longitude != 0 && latitude != 0) { chrome.setLocation(new Location(longitude, latitude, 0)); }
         }
-
-        // pageSourceSupported = false;
 
         return chrome;
     }
@@ -841,7 +848,7 @@ public class Browser implements ForcefulTerminate {
                 if (longitude != 0 && latitude != 0) {
                     String geoPosition = String.format("{\"location\": {\"lat\":%s, \"lng\":%s}, \"accuracy\":27000.0}",
                                                        longitude, latitude);
-//                    options.addPreference("geo.wifi.uri", "data:application/json," + geoPosition);
+                    //                    options.addPreference("geo.wifi.uri", "data:application/json," + geoPosition);
                     options.addPreference("geo.provider.network.url", "data:application/json," + geoPosition);
                 }
             }
@@ -899,7 +906,6 @@ public class Browser implements ForcefulTerminate {
         Capabilities capabilities = edge.getCapabilities();
         browserVersion = capabilities.getVersion();
         browserPlatform = capabilities.getPlatform();
-        pageSourceSupported = false;
 
         StringBuilder log = new StringBuilder("Edge WebDriver capabilities:" + NL);
         capabilities.asMap().forEach((key, val) -> log.append("\t").append(key).append("\t=").append(val).append(NL));
@@ -956,17 +962,17 @@ public class Browser implements ForcefulTerminate {
 
         if (!runWin64) {
             capabilities = capabilities
-                // .useCreateProcessApiToLaunchIe()
-                // .useShellWindowsApiToAttachToIe()
-                .takeFullPageScreenshot();
+                               // .useCreateProcessApiToLaunchIe()
+                               // .useShellWindowsApiToAttachToIe()
+                               .takeFullPageScreenshot();
         } else {
             capabilities = capabilities
-                // https://stackoverflow.com/a/32691070/4615880
-                // https://github.com/seleniumhq/selenium-google-code-issue-archive/issues/5116
-                //      (search for "After investigation of this issue")
-                .requireWindowFocus()
-                // .useCreateProcessApiToLaunchIe()
-                .useShellWindowsApiToAttachToIe();
+                               // https://stackoverflow.com/a/32691070/4615880
+                               // https://github.com/seleniumhq/selenium-google-code-issue-archive/issues/5116
+                               //      (search for "After investigation of this issue")
+                               .requireWindowFocus()
+                               // .useCreateProcessApiToLaunchIe()
+                               .useShellWindowsApiToAttachToIe();
         }
 
         // With the creation of the IEDriverServer.exe, it should be possible to create and use multiple
@@ -1027,13 +1033,12 @@ public class Browser implements ForcefulTerminate {
 
         // Whether to make sure the session has no cookies, cache entries, local storage, or databases.
         options.setUseTechnologyPreview(context.getBooleanConfig("web", profile, SAFARI_USE_TECH_PREVIEW));
+        // options.setAutomaticInspection(true);
 
         // todo: Create a SafariDriverService to specify what Safari flavour should be used and pass the service instance to a SafariDriver constructor.  When SafariDriver API updates to better code.. can't do this now
         SafariDriver safari = new SafariDriver(options);
         MutableCapabilities capabilities = (MutableCapabilities) safari.getCapabilities();
         initCapabilities(context, capabilities);
-        // setCapability(capabilities, "javascriptEnabled", true);
-        // setCapability(capabilities, "databaseEnabled", true);
 
         browserVersion = capabilities.getVersion();
         browserPlatform = capabilities.getPlatform();
@@ -1077,20 +1082,12 @@ public class Browser implements ForcefulTerminate {
     }
 
     protected void setWindowSize(WebDriver driver) {
-        // not suitable for cef, electron or mobile
-        // for safari, we can only change position AFTER browser is opened
-        if (isRunChromeEmbedded() ||
-            isRunElectron() ||
-            isMobile() ||
-            (isRunBrowserStack() && browserStackHelper.browser == safari) ||
-            (isRunCrossBrowserTesting() && cbtHelper.browser == safari)) {
-            return;
-        }
-
-        setWindowSizeForcefully(driver);
+        if (!shouldNotResizeOrReposition()) { setWindowSizeForcefully(driver); }
     }
 
     protected void setWindowSizeForcefully(WebDriver driver) {
+        Window window = driver.manage().window();
+
         String windowSize = context.getStringConfig("web", profile, BROWSER_WINDOW_SIZE);
         if ((isHeadless()) && StringUtils.isBlank(windowSize)) {
             // window size required for headless browser
@@ -1099,28 +1096,31 @@ public class Browser implements ForcefulTerminate {
         }
 
         if (StringUtils.isNotBlank(windowSize)) {
-            Pattern p = Pattern.compile(REGEX_WINDOW_SIZE);
-            Matcher m = p.matcher(windowSize);
-            if (!m.matches()) {
-                throw new RuntimeException("The valid window size not defined.. Found : " + windowSize);
+            boolean showMaximized = BROWSER_WINDOW_SIZE_FULL.contains(windowSize.trim().toLowerCase());
+            if (showMaximized) {
+                window.maximize();
+            } else {
+                Pattern p = Pattern.compile(REGEX_WINDOW_SIZE);
+                Matcher m = p.matcher(windowSize);
+                if (!m.matches()) { throw new RuntimeException("Specified window size invalid: " + windowSize); }
+
+                String[] dim = StringUtils.split(windowSize, "x");
+
+                int width = NumberUtils.toInt(dim[0]);
+                int height = NumberUtils.toInt(dim[1]);
+                if (width < MIN_WIDTH_OR_HEIGHT || height < MIN_WIDTH_OR_HEIGHT) {
+                    throw new RuntimeException("Window height or width should be greater than " + MIN_WIDTH_OR_HEIGHT +
+                                               ": " + windowSize);
+                }
+
+                window.setSize(new Dimension(width, height));
             }
-
-            String[] dim = StringUtils.split(windowSize, "x");
-
-            int width = NumberUtils.toInt(dim[0]);
-            int height = NumberUtils.toInt(dim[1]);
-            if (width < MIN_WIDTH_OR_HEIGHT || height < MIN_WIDTH_OR_HEIGHT) {
-                throw new RuntimeException("Window height or width should be greater than " + MIN_WIDTH_OR_HEIGHT +
-                                           ": " + windowSize);
-            }
-
-            Window window = driver.manage().window();
-            window.setSize(new Dimension(width, height));
         }
     }
 
     protected void setWindowPosition(WebDriver driver) {
         if (driver == null) { return; }
+        if (shouldNotResizeOrReposition() || isHeadless()) { return; }
 
         Window window = driver.manage().window();
         if (window == null) { return; }
@@ -1129,11 +1129,9 @@ public class Browser implements ForcefulTerminate {
                                 (isRunBrowserStack() && browserStackHelper.browser == safari) ||
                                 (isRunCrossBrowserTesting() && cbtHelper.browser == safari);
 
-        Point position = null;
+        Point position = runningSafari ? INITIAL_POSITION_SAFARI : INITIAL_POSITION;
         String windowPosition = context.getStringConfig("web", profile, OPT_POSITION);
-        if (StringUtils.isBlank(windowPosition)) {
-            position = runningSafari ? INITIAL_POSITION_SAFARI : INITIAL_POSITION;
-        } else {
+        if (StringUtils.isNotBlank(windowPosition)) {
             String[] coordinates = StringUtils.split(windowPosition, context.getTextDelim());
             if (ArrayUtils.getLength(coordinates) != 2 ||
                 !NumberUtils.isCreatable(coordinates[0]) ||
@@ -1144,7 +1142,19 @@ public class Browser implements ForcefulTerminate {
             }
         }
 
-        window.setPosition(position);
+        window.setPosition(AwtUtils.relativeToTargetDisplay(position));
+    }
+
+    /**
+     * not suitable for cef, electron or mobile
+     * for safari, we can only change position AFTER browser is opened
+     */
+    private boolean shouldNotResizeOrReposition() {
+        return isRunChromeEmbedded() ||
+               isRunElectron() ||
+               isMobile() ||
+               (isRunBrowserStack() && browserStackHelper.browser == safari) ||
+               (isRunCrossBrowserTesting() && cbtHelper.browser == safari);
     }
 
     private void handleFirefoxProfile(FirefoxOptions options, DesiredCapabilities capabilities) {
@@ -1227,7 +1237,8 @@ public class Browser implements ForcefulTerminate {
             // but good enough
             initialWinHandle = IterableUtils.get(currentWinHandles, currentWinHandles.size() - 1);
             currentWinHandles.forEach(handle -> lastWinHandles.push(handle));
-            debug("webdriver readiness check: last window handle appeared to be invalid; reverting to %s", initialWinHandle);
+            debug("webdriver readiness check: last window handle appeared to be invalid; reverting to %s",
+                  initialWinHandle);
             return true;
         }
 

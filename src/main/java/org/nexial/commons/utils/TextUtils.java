@@ -733,6 +733,26 @@ public final class TextUtils {
         return StringUtils.startsWith(text, start) && StringUtils.endsWith(text, end);
     }
 
+    /**
+     * determine if {@literal substring} is between {@literal start} string and {@literal end} string of the specified
+     * {@literal text} string.
+     */
+    public static boolean isSubstringBetween(String text, String start, String end, String substring) {
+        if (StringUtils.isEmpty(text)) { return false; }
+        if (StringUtils.isEmpty(substring)) { return true; }
+        if (!StringUtils.contains(text, substring)) { return false; }
+
+        int posStart = StringUtils.isNotEmpty(start) ? text.indexOf(start) + start.length() : -1;
+        int posEnd = StringUtils.isNotEmpty(end) ? text.indexOf(end, posStart == -1 ? 0 : posStart) : -1;
+
+        if (posStart == -1) {
+            return posEnd == -1 || text.indexOf(substring) + substring.length() <= posEnd;
+        } else {
+            int posMatch = text.indexOf(substring, posStart);
+            return posEnd == -1 ? posMatch != -1 : posMatch != -1 && (posMatch + substring.length() <= posEnd);
+        }
+    }
+
     public static String wrapIfMissing(String text, String start, String end) {
         if (StringUtils.isEmpty(text)) { return start + end; }
         return StringUtils.prependIfMissing(StringUtils.appendIfMissing(text, end), start);
@@ -1144,17 +1164,14 @@ public final class TextUtils {
                     Map<String, String> maps = properties.get(section);
                     if (maps.containsKey(key)) {
                         switch (duplicateKeyStrategy) {
-                            case NotAllowed:
-                                throw new InvalidInputRuntimeException(RB.Abort.text("dupProjectProperties",
-                                                                                     propPath,
-                                                                                     key));
-                            case FavorFirst:
-                                ConsoleUtils.log(RB.Commons.text("dupProjectProperties.first", propPath, key));
-                                break;
-                            case FavorLast:
+                            case NotAllowed -> throw new InvalidInputRuntimeException(
+                                RB.Abort.text("dupProjectProperties", propPath, key));
+                            case FavorFirst -> ConsoleUtils.log(
+                                RB.Commons.text("dupProjectProperties.first", propPath, key));
+                            case FavorLast -> {
                                 ConsoleUtils.log(RB.Commons.text("dupProjectProperties.last", propPath, key));
                                 maps.put(key, value);
-                                break;
+                            }
                         }
                     } else {
                         maps.put(key, value);
@@ -1205,66 +1222,20 @@ public final class TextUtils {
             if (Character.isLetter(ch)) {
                 ch = Character.toUpperCase(ch);
                 switch (ch) {
-                    case 'A':
-                    case 'B':
-                    case 'C': {
-                        phone.append('2');
-                        break;
-                    }
-                    case 'D':
-                    case 'E':
-                    case 'F': {
-                        phone.append('3');
-                        break;
-                    }
-                    case 'G':
-                    case 'H':
-                    case 'I': {
-                        phone.append('4');
-                        break;
-                    }
-                    case 'J':
-                    case 'K':
-                    case 'L': {
-                        phone.append('5');
-                        break;
-                    }
-                    case 'M':
-                    case 'N':
-                    case 'O': {
-                        phone.append('6');
-                        break;
-                    }
-                    case 'P':
-                    case 'Q':
-                    case 'R':
-                    case 'S': {
-                        phone.append('7');
-                        break;
-                    }
-                    case 'T':
-                    case 'U':
-                    case 'V': {
-                        phone.append('8');
-                        break;
-                    }
-                    case 'W':
-                    case 'X':
-                    case 'Y':
-                    case 'Z': {
-                        phone.append('9');
-                        break;
-                    }
-                    default: {
-                        break;
-                    }
+                    case 'A', 'B', 'C' -> phone.append('2');
+                    case 'D', 'E', 'F' -> phone.append('3');
+                    case 'G', 'H', 'I' -> phone.append('4');
+                    case 'J', 'K', 'L' -> phone.append('5');
+                    case 'M', 'N', 'O' -> phone.append('6');
+                    case 'P', 'Q', 'R', 'S' -> phone.append('7');
+                    case 'T', 'U', 'V' -> phone.append('8');
+                    case 'W', 'X', 'Y', 'Z' -> phone.append('9');
+                    default -> { }
                 }
                 continue;
             }
 
-            if (ch == '*' || ch == '#') {
-                phone.append(ch);
-            }
+            if (ch == '*' || ch == '#') { phone.append(ch); }
         }
 
         phoneNumber = phone.toString();
@@ -1312,8 +1283,8 @@ public final class TextUtils {
         values.forEach(row -> {
             StringBuilder rowBuffer = new StringBuilder();
             row.forEach(cell -> rowBuffer
-                .append(cell.contains(delim) ? StringUtils.wrapIfMissing(cell, "\"") : cell)
-                .append(delim));
+                                    .append(cell.contains(delim) ? StringUtils.wrapIfMissing(cell, "\"") : cell)
+                                    .append(delim));
             csvBuffer.append(StringUtils.removeEnd(rowBuffer.toString(), delim)).append(recordDelim);
         });
         return csvBuffer.toString();
@@ -1471,6 +1442,11 @@ public final class TextUtils {
         return actual.stream().anyMatch(item -> polyMatch(item, expected, false));
     }
 
+    /** check if one of the items of {@code actual} would poly-match against the specified {@code expected}. */
+    public static boolean polyMatchAll(List<String> actual, String expected) {
+        return actual.stream().allMatch(item -> polyMatch(item, expected, false));
+    }
+
     public static boolean polyMatch(String actual, String expected) { return polyMatch(actual, expected, false); }
 
     public static boolean polyMatch(String actual, String expected, boolean trim) {
@@ -1567,22 +1543,15 @@ public final class TextUtils {
     }
 
     private static boolean polyMatcherNumeric(String comparator, double actual, double expected, String polyMatcher) {
-        switch (comparator) {
-            case ">":
-                return actual > expected;
-            case ">=":
-                return actual >= expected;
-            case "<":
-                return actual < expected;
-            case "<=":
-                return actual <= expected;
-            case "=":
-                return actual == expected;
-            case "!=":
-                return actual != expected;
-            default:
-                throw new IllegalArgumentException("Unknown comparator in PolyMatcher: " + polyMatcher);
-        }
+        return switch (comparator) {
+            case ">" -> actual > expected;
+            case ">=" -> actual >= expected;
+            case "<" -> actual < expected;
+            case "<=" -> actual <= expected;
+            case "=" -> actual == expected;
+            case "!=" -> actual != expected;
+            default -> throw new IllegalArgumentException("Unknown comparator in PolyMatcher: " + polyMatcher);
+        };
     }
 
     private static Map<String, String> initDefaultEscapeHtmlMapping() {

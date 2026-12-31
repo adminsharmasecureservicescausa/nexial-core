@@ -17,8 +17,6 @@
 
 package org.nexial.core;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import org.apache.commons.cli.Options;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -39,6 +37,8 @@ import org.nexial.core.model.TestProject;
 import org.nexial.core.utils.ConsoleUtils;
 import org.nexial.core.utils.ExecUtils;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import java.awt.*;
 import java.io.File;
 import java.io.IOException;
@@ -50,8 +50,7 @@ import java.util.*;
 import javax.validation.constraints.NotNull;
 
 import static java.awt.Color.*;
-import static java.awt.image.BufferedImage.TYPE_INT_ARGB;
-import static java.awt.image.BufferedImage.TYPE_INT_RGB;
+import static java.awt.image.BufferedImage.*;
 import static java.io.File.separator;
 import static java.math.RoundingMode.*;
 import static javax.naming.Context.*;
@@ -158,6 +157,9 @@ public final class NexialConst {
     public static final String DEF_ROUNDING_MODE = "ROUND_UP";
     public static final Map<String, RoundingMode> VALID_ROUNDING_MODES = initValidRoundingModes();
     public static final String OPT_ROUNDING_MODE = registerSysVar(NS_NUMBER + "rounding", DEF_ROUNDING_MODE);
+
+    public static final String TARGET_DISPLAY = registerSysVar(NAMESPACE + "targetDisplay", 0);
+    public static final String TARGET_DISPLAY_CURRENT = "CURRENT";
 
     // screenshots
     public static final String OPT_SCREENSHOT_ON_ERROR = registerSysVar(NAMESPACE + "screenshotOnError", false);
@@ -396,7 +398,7 @@ public final class NexialConst {
 
     // @formatter:on
 
-    //screen recording
+    // screen recording
     public static final class Recording {
         public enum Types { mp4, avi }
 
@@ -450,7 +452,6 @@ public final class NexialConst {
         // possible options: first, last, error
         public static final String DUP_PROJ_PROP_KEYS = registerSysVar(NAMESPACE + "projectPropertiesDups", "error");
 
-
         public static final String FAIL_IMMEDIATE = registerSysVar(NAMESPACE + "failImmediate", false);
         public static final String END_IMMEDIATE = registerSysVar(NAMESPACE + "endImmediate");
         public static final String END_SCRIPT_IMMEDIATE = registerSysVar(NAMESPACE + "endScriptImmediate");
@@ -474,7 +475,7 @@ public final class NexialConst {
         public static final String OPT_VAR_EXCLUDE_LIST = registerSysVar(NS_VAR + "ignored");
         public static final String OPT_VAR_DEFAULT_AS_IS = registerSysVar(NS_VAR + "defaultAsIs", false);
 
-        //runtime data variables
+        // runtime data variables
         public static final String NS_REQUIRED_VAR = SCOPE + "required.variables";
 
         // supersede `OPT_EXPRESSION_RESOLVE_URL` for wider coverage
@@ -1034,7 +1035,7 @@ public final class NexialConst {
         public static final String USER_PROJECTS_DIR = IS_OS_WINDOWS ?
                                                        "C:\\projects" + separator :
                                                        USER_HOME + "/projects" + separator;
-        public static final String NEXIAL_INSTALLER_MIN_VERSION = "1.4.6";
+        public static final String NEXIAL_INSTALLER_MIN_VERSION = "1.4.7";
         public static final String PROJECT_CACHE_LOCATION = USER_NEXIAL_HOME + "projectCache" + separator;
         public static final String BROWSER_META_CACHE_PATH = USER_NEXIAL_HOME + "browser-meta.json";
         public static final String BATCH_EXT = (IS_OS_WINDOWS ? "cmd" : "sh");
@@ -1135,7 +1136,6 @@ public final class NexialConst {
         public static final String SUBPLANS = "subplans";
         public static final String OUTPUT = "output";
         public static final String OVERRIDE = "override";
-        public static final String ANNOUNCE = "ready";
         public static final String READY = "ready";
         public static final String INTERACTIVE = "interactive";
         public static final Options OPTIONS = initCmdOptions();
@@ -1534,7 +1534,8 @@ public final class NexialConst {
     public static final class Rdbms {
         // plugin:rdbms
         public static final String DAO_PREFIX = NAMESPACE + "dao.";
-        public static final String OPT_INCLUDE_PACK_SINGLE_ROW = registerSysVar(NAMESPACE + "rdbms.packSingleRow", false);
+        public static final String OPT_INCLUDE_PACK_SINGLE_ROW = registerSysVar(NAMESPACE + "rdbms.packSingleRow",
+                                                                                false);
         public static final String SQL_DELIM = ";";
         public static final String SQL_COMMENT = "--";
         public static final String SQL_VAR = "nexial:";
@@ -1875,7 +1876,7 @@ public final class NexialConst {
         public static final String OPT_CHROME_PROFILE = registerSysVar(NAMESPACE + "chrome.profile");
         public static final String OPT_DOWNLOAD_TO = registerSysVar(NS_BROWSER + ".downloadTo");
         public static final String OPT_DOWNLOAD_PDF = registerSysVar(NS_BROWSER + ".downloadPdf", true);
-        public static final String OPT_POSITION = registerSysVar(NS_BROWSER + ".position");
+        public static final String OPT_POSITION = registerSysVar(NS_BROWSER + ".windowPosition");
 
         // web: scroll into view
         public static final String SCROLL_INTO_VIEW = registerSysVar(NS_WEB + "scrollIntoView", true);
@@ -1894,7 +1895,10 @@ public final class NexialConst {
         public static final String OPT_DELAY_BROWSER = registerSysVar(NAMESPACE + "delayBrowser", false);
         public static final String BROWSER_DEFAULT_WINDOW_SIZE = registerSysVar(NS_BROWSER + ".defaultWindowSize");
         public static final String BROWSER_WINDOW_SIZE = registerSysVar(NS_BROWSER + ".windowSize");
-        public static final String BROWSER_LANG = registerSysVar(NAMESPACE + "browserLang");
+        // all possible keywords to indicate that browser should start as maximized
+        public static final List<String> BROWSER_WINDOW_SIZE_FULL =
+            Arrays.asList("maximized", "maximize", "full", "fullscreen");
+        public static final String BROWSER_LANG = registerSysVar(NS_BROWSER + ".lang");
         public static final String OPT_BROWSER_CONSOLE_LOG = registerSysVar(NAMESPACE + "browserConsoleLog", false);
         public static final String KEY_INCOGNITO = "incognito";
         public static final String BROWSER_INCOGNITO = registerSysVar(NS_BROWSER + "." + KEY_INCOGNITO, true);
@@ -2001,6 +2005,13 @@ public final class NexialConst {
         // promiscuous security
         public static final String KEY_TREAT_AS_SECURE = "unsafely-treat-insecure-origin-as-secure";
         public static final String OPT_TREAT_AS_SECURE = registerSysVar(NS_BROWSER + ".treatAsSecure");
+
+        // show description as browser toast message
+        public static final String DESCRIPTION_AS_TOAST = registerSysVar(NS_WEB + "toastDescription", false);
+        public static final String DESCRIPTION_AS_TOAST_WAIT_MS =
+            registerSysVar(NS_WEB + "toastDescriptionWaitMs", 1500);
+        public static final String DESCRIPTION_AS_TOAST_DARK_MODE =
+            registerSysVar(NS_WEB + "toastDescriptionDarkMode", true);
 
         private Web() { }
 
